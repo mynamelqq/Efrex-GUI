@@ -1,0 +1,20 @@
+{
+  "name": "efrex",
+  "version": "1.0.0",
+  "description": "Efrex Code Agent GUI base on Electron",
+  "license": "ISC",
+  "author": "Yaqi Li",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "start": "npm run build && electron ."
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.0.7",
+    "electron": "^42.1.0",
+    "vite": "^8.0.13",
+    "vue": "^3.5.34"
+  }
+}
