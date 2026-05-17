@@ -1,10 +1,10 @@
 <template>
-  <header class="window-bar">
+  <header class="window-bar" @dblclick="handleBarDoubleClick">
     <div class="window-bar-left">
-      <button class="workspace-switcher">
+      <div class="workspace-switcher">
         <span class="workspace-switcher-icon"><Icon name="folder" /></span>
         <span>My Workspace</span>
-      </button>
+      </div>
     </div>
 
     <div class="window-bar-center">
@@ -17,9 +17,9 @@
 
     <div class="window-bar-right">
       <div class="topbar-actions">
-        <button class="ghost-icon"><Icon name="bell" /></button>
-        <button class="ghost-icon"><Icon name="help" /></button>
-        <button class="user-badge">E</button>
+        <div class="ghost-icon"><Icon name="bell" /></div>
+        <div class="ghost-icon"><Icon name="help" /></div>
+        <div class="user-badge">E</div>
       </div>
 
       <div class="window-controls">
@@ -68,6 +68,17 @@ async function handleAction(action) {
   } catch (error) {
     console.error(`[window-controls] ${action} failed`, error)
   }
+}
+
+async function handleBarDoubleClick(event) {
+  const target = event.target
+  if (!(target instanceof HTMLElement)) return
+
+  if (target.closest('.searchbar, .window-controls, button, input, textarea, select, a')) {
+    return
+  }
+
+  await handleAction('maximize')
 }
 
 onMounted(() => {
