@@ -1,6 +1,45 @@
 <template>
   <header class="window-bar" @dblclick="handleBarDoubleClick">
-    <div class="window-bar-left"></div>
+    <div class="window-bar-left">
+      <button
+        type="button"
+        class="window-bar-toggle"
+        :aria-label="sidebarOpen ? '收起侧栏' : '展开侧栏'"
+        :title="sidebarOpen ? '收起侧栏' : '展开侧栏'"
+        @click="$emit('toggle-sidebar')"
+      >
+        <Icon name="sidebar" />
+      </button>
+
+      <div class="window-nav">
+        <button
+          type="button"
+          class="window-nav-btn"
+          aria-label="后退"
+          title="后退"
+          :disabled="busy || !canGoBack"
+          @click="$emit('nav-back')"
+        >
+          <Icon name="chevron-left" />
+        </button>
+        <button
+          type="button"
+          class="window-nav-btn"
+          aria-label="前进"
+          title="前进"
+          :disabled="busy || !canGoForward"
+          @click="$emit('nav-forward')"
+        >
+          <Icon name="chevron-right" />
+        </button>
+      </div>
+
+      <TopMenuBar
+        :busy="busy"
+        :sidebar-open="sidebarOpen"
+        @action="$emit('menu-action', $event)"
+      />
+    </div>
 
     <div class="window-bar-right">
       <div class="window-controls">
@@ -21,6 +60,16 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import Icon from './Icon.vue'
+import TopMenuBar from './TopMenuBar.vue'
+
+defineProps({
+  sidebarOpen: { type: Boolean, default: true },
+  busy: Boolean,
+  canGoBack: Boolean,
+  canGoForward: Boolean
+})
+
+defineEmits(['toggle-sidebar', 'nav-back', 'nav-forward', 'menu-action'])
 
 const isMaximized = ref(false)
 
@@ -51,7 +100,7 @@ async function handleBarDoubleClick(event) {
   const target = event.target
   if (!(target instanceof HTMLElement)) return
 
-  if (target.closest('.window-controls, button, input, textarea, select, a')) {
+  if (target.closest('.window-controls, .window-bar-left, button, input, textarea, select, a')) {
     return
   }
 
