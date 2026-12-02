@@ -1,5 +1,5 @@
 <template>
-  <svg viewBox="0 0 24 24" aria-hidden="true" v-html="path"></svg>
+  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" v-html="path"></svg>
 </template>
 
 <script setup>
@@ -13,6 +13,11 @@ const icons = {
   home: '<path d="M3 10.5 12 3l9 7.5M6.75 9.5V21h10.5V9.5"/>',
   agents: '<path d="M8 13a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm8 8a4 4 0 1 1 0-8 4 4 0 0 1 0 8ZM14 5h4m-2-2v4M6 21c0-3.314 2.686-6 6-6"/>',
   folder: '<path d="M3 7.5h6l2 2H21v9.75A1.75 1.75 0 0 1 19.25 21H4.75A1.75 1.75 0 0 1 3 19.25V7.5Z"/>',
+  file: '<path d="M6 3h8l4 4v14H6V3Zm8 0v5h5"/>',
+  book: '<path d="M12 6.5c-2-1.4-4.7-2-8-1.5v13c3.3-.5 6 .1 8 1.5 2-1.4 4.7-2 8-1.5V5c-3.3-.5-6 .1-8 1.5Zm0 0v13"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+  check: '<path d="m4 12 5 5L20 6"/>',
+  chat: '<path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.4-3.1A7.5 7.5 0 1 1 20 11.5Z"/>',
   flow: '<path d="M7 6h3v3H7zM14 15h3v3h-3zM14 6h3v3h-3zM10 7.5h4M8.5 9.5v5h7V15"/>',
   settings: '<path d="m12 3 1.4 2.7 3-.1.8 2.9 2.6 1.5-1.5 2.6 1.5 2.6-2.6 1.5-.8 2.9-3-.1L12 21l-1.4-2.7-3 .1-.8-2.9-2.6-1.5 1.5-2.6L3.2 10l2.6-1.5.8-2.9 3 .1L12 3Zm0 5a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"/>',
   code: '<path d="m9 8-4 4 4 4M15 8l4 4-4 4M13 6l-2 12"/>',
@@ -26,9 +31,11 @@ const icons = {
   mic: '<path d="M12 15a3 3 0 0 0 3-3V7a3 3 0 1 0-6 0v5a3 3 0 0 0 3 3Zm0 0v4m-4-4a4 4 0 0 0 8 0"/>',
   send: '<path d="M4 20 20 12 4 4l3 8-3 8Zm3-8h7"/>',
   spark: '<path d="m12 3 1.2 4.8L18 9l-4.8 1.2L12 15l-1.2-4.8L6 9l4.8-1.2L12 3Z"/>',
+  'chevron-down': '<path d="m7 9 5 5 5-5"/>',
   minus: '<path d="M6 12h12"/>',
   maximize: '<path d="M6.75 6.75h10.5v10.5H6.75z"/>',
   restore: '<path d="M9 9h8v8H9zM7 15H5V5h10v2"/>',
+  sidebar: '<path d="M4 5h16v14H4zM9 5v14"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>'
 }
 
@@ -36,9 +43,10 @@ const path = computed(() => icons[props.name] || '')
 </script>
 
 <style scoped>
-svg {
-  width: 100%;
-  height: 100%;
+.icon {
+  width: 1em;
+  height: 1em;
+  flex: none;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.7;

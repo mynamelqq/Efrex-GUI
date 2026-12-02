@@ -1,7 +1,8 @@
 <template>
   <article class="card stat-card">
     <div class="section-head">
-      <h2>Project Overview</h2>
+      <div><span class="card-kicker">项目</span><h2>项目概览</h2></div>
+      <button class="text-button">打开项目</button>
     </div>
     <div class="stat-layout">
       <div class="donut">
@@ -18,6 +19,5 @@
         <div><span class="dot amber"></span>已归档 <strong>2</strong></div>
       </div>
     </div>
-    <button class="wide-soft-button">查看全部项目</button>
   </article>
 </template>

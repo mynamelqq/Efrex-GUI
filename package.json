@@ -9,12 +9,48 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "start": "npm run build && electron ."
+    "agent:build": "cd agent && bun run build",
+    "agent:install": "cd agent && bun install --frozen-lockfile",
+    "agent:compile": "cd agent && bun build ./desktop/worker.ts --compile --outfile ./dist/package/desktop-worker.exe",
+    "agent:test": "cd agent && bun test --timeout 15000 desktop",
+    "prestart": "cd agent && bun install --frozen-lockfile",
+    "start": "npm run build && electron .",
+    "package:dir": "npm run agent:install && npm run build && npm run agent:compile && electron-builder --win --x64 --dir --config.directories.output=release/unpacked",
+    "package:portable": "npm run package:dir && powershell -NoProfile -ExecutionPolicy Bypass -File package-portable.ps1",
+    "package:win": "npm run agent:install && npm run build && npm run agent:compile && electron-builder --win --x64 --config.directories.output=release/installer"
+  },
+  "build": {
+    "appId": "com.efrex.code",
+    "productName": "Efrex Code",
+    "electronDist": "node_modules/electron/dist",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "index.js",
+      "preload.cjs",
+      "desktop-agent.js",
+      "dist/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "agent/dist/package/desktop-worker.exe",
+        "to": "agent-worker/desktop-worker.exe"
+      }
+    ],
+    "win": {
+      "target": "nsis"
+    }
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.0.7",
     "electron": "^42.1.0",
+    "electron-builder": "^26.18.0",
     "vite": "^8.0.13",
     "vue": "^3.5.34"
+  },
+  "dependencies": {
+    "markdown-it": "^15.0.3"
   }
 }

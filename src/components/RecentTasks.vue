@@ -1,7 +1,7 @@
 <template>
   <article class="card list-card">
     <div class="section-head">
-      <h2>Recent Tasks</h2>
+      <div><span class="card-kicker">动态</span><h2>最近任务</h2></div>
       <button class="text-button">查看全部</button>
     </div>
     <div class="task-list">

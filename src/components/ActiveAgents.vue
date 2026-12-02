@@ -1,7 +1,7 @@
 <template>
   <article class="card list-card">
     <div class="section-head">
-      <h2>Active Agents</h2>
+      <div><span class="card-kicker">智能体</span><h2>运行状态</h2></div>
       <button class="text-button">查看全部</button>
     </div>
     <div class="agent-list">

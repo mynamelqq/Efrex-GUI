@@ -1,8 +1,8 @@
 <template>
   <section class="terminal card">
     <div class="terminal-head">
-      <div class="terminal-title">Activity Terminal</div>
-      <div class="terminal-running">运行中: <span>optimize-api-performance</span></div>
+      <div class="terminal-title"><span class="terminal-status"></span>活动记录</div>
+      <div class="terminal-running">正在运行 <span>optimize-api-performance</span></div>
     </div>
     <div class="terminal-body">
       <div v-for="(line, index) in terminalLines" :key="index" class="terminal-line">
