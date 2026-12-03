@@ -15,6 +15,7 @@
         :sessions="sessions"
         :history-sessions="historySessions"
         :active-session-id="activeSessionId"
+        :active-title="conversationTitle"
         :busy="busy"
         :workspace="currentWorkspace"
         :open="sidebarOpen"
@@ -25,15 +26,17 @@
       />
       <main class="main">
         <div class="content">
-          <template v-if="!messages.length">
+          <template v-if="!messages.length && !sessionLoading">
             <HeroSection
               v-model="homeDraft"
               :model="model"
               :workspace="currentWorkspace"
+              :projects="knownProjects"
               :busy="busy"
               @send="send"
               @workspace-change="switchWorkspace"
               @select-workspace="pickWorkspace"
+              @clear-workspace="clearWorkspace"
               @open-settings="openSettings"
             />
             <div v-if="error" class="chat-error home-error">{{ error }}</div>
@@ -41,20 +44,67 @@
 
           <section v-else class="chat-view">
             <div class="chat-header">
-              <div class="chat-column chat-header-inner">
+              <div class="chat-header-title">
                 <Icon name="folder" />
                 <h2>{{ conversationTitle }}</h2>
+              </div>
+              <div class="chat-header-actions">
+                <button
+                  type="button"
+                  class="chat-header-btn"
+                  data-tooltip="新任务"
+                  aria-label="新任务"
+                  :disabled="busy"
+                  @click="newChat"
+                >
+                  <Icon name="more" />
+                </button>
+                <button
+                  type="button"
+                  class="chat-header-btn"
+                  :data-tooltip="copiedConversation ? '已复制' : '复制对话'"
+                  :aria-label="copiedConversation ? '已复制' : '复制对话'"
+                  :disabled="!messages.length"
+                  @click="copyConversation"
+                >
+                  <Icon :name="copiedConversation ? 'check' : 'share'" />
+                </button>
+                <button
+                  type="button"
+                  class="chat-header-btn"
+                  data-tooltip="模型连接"
+                  aria-label="模型连接"
+                  :disabled="busy || sessionLoading"
+                  @click="openSettings"
+                >
+                  <Icon name="sliders" />
+                </button>
+                <button
+                  type="button"
+                  class="chat-header-btn"
+                  :data-tooltip="sidebarOpen ? '收起侧栏' : '展开侧栏'"
+                  :aria-label="sidebarOpen ? '收起侧栏' : '展开侧栏'"
+                  @click="sidebarOpen = !sidebarOpen"
+                >
+                  <Icon name="panel-right" />
+                </button>
               </div>
             </div>
 
             <div ref="chatMessagesRef" class="chat-messages" @scroll="handleMessagesScroll">
-              <div class="chat-column chat-stream">
+              <div v-if="sessionLoading" class="chat-column chat-loading" role="status" aria-label="正在加载对话">
+                <div class="skeleton-group">
+                  <span class="skeleton-line" aria-hidden="true"></span>
+                  <span class="skeleton-line is-medium" aria-hidden="true"></span>
+                  <span class="skeleton-line is-short" aria-hidden="true"></span>
+                </div>
+              </div>
+              <div v-else class="chat-column chat-stream">
                 <article v-for="(message, index) in messages" :key="index" class="chat-message" :class="message.role">
                   <template v-if="message.role === 'assistant'">
                     <AgentRun
                       v-if="message.status === 'running' || message.steps?.length || message.currentStep?.tools?.length || message.currentStep?.reasoning"
                       :message="message"
-                      :now="now"
                     />
                     <div v-if="message.attachmentLoading" class="attachment-loading">
                       正在读取附件<span class="loading-dots">···</span>
@@ -69,21 +119,13 @@
                     <div v-if="message.status !== 'running' && message.content" class="message-actions">
                       <button
                         type="button"
-                        class="message-copy"
-                        :aria-label="copiedMessage === message ? '已复制' : '复制结果'"
+                        class="message-action-btn"
+                        :data-tooltip="copiedMessage === message ? '已复制' : '复制'"
+                        :aria-label="copiedMessage === message ? '已复制' : '复制'"
                         @click="copyMessage(message)"
                       >
-                        {{ copiedMessage === message ? '已复制' : '复制' }}
+                        <Icon :name="copiedMessage === message ? 'check' : 'copy'" />
                       </button>
-                      <div v-if="message.usage || message.runEndedAt" class="message-usage" tabindex="0">
-                        <span>详情</span>
-                        <div class="message-usage-popover">
-                          <div v-if="message.usage"><span>输入 Token</span><strong>{{ message.usage.inputTokens }}</strong></div>
-                          <div v-if="message.usage"><span>输出 Token</span><strong>{{ message.usage.outputTokens }}</strong></div>
-                          <div v-if="message.usage?.cachedTokens"><span>缓存 Token</span><strong>{{ message.usage.cachedTokens }}</strong></div>
-                          <div><span>耗时</span><strong>{{ formatDuration(message.runEndedAt - message.runStartedAt) }}</strong></div>
-                        </div>
-                      </div>
                     </div>
                   </template>
                   <div v-else class="chat-text">{{ message.content }}</div>
@@ -92,42 +134,53 @@
             </div>
 
             <div class="chat-footer">
+              <button
+                v-if="!autoScrollToBottom && messages.length && !sessionLoading"
+                type="button"
+                class="scroll-bottom-btn"
+                aria-label="回到底部"
+                @click="scrollToBottom(true)"
+              >
+                <Icon name="arrow-down" />
+              </button>
               <div class="chat-column">
                 <div v-if="error" class="chat-error">{{ error }}</div>
-                <ToolPermissionCard v-if="permission" :permission="permission" @decide="decide" />
-                <div v-if="question" class="permission-card question-card">
-                  <strong>需要确认</strong>
+                <div class="composer-stack">
+                <section v-if="question" class="question-card" role="dialog" aria-label="回答问题">
                   <div v-for="item in question.questions" :key="item.question" class="question-item">
-                    <p>{{ item.question }}</p>
-                    <div class="question-options">
+                    <p class="question-title"><Icon name="chat" />{{ item.question }}<span v-if="item.multiSelect" class="question-hint">可多选</span></p>
+                    <div class="question-options" role="group" :aria-label="item.question">
                       <button
-                        v-for="option in item.options"
+                        v-for="(option, optionIndex) in item.options"
                         :key="option.label"
                         type="button"
-                        class="secondary-button"
+                        class="question-option"
+                        :aria-pressed="!!answerValues[item.question]?.split(', ').includes(option.label)"
                         :class="{ selected: answerValues[item.question]?.split(', ').includes(option.label) }"
                         :title="option.description"
                         @click="chooseAnswer(item, option.label)"
                       >
-                        {{ option.label }}
+                        <span class="question-option-number">{{ optionIndex + 1 }}</span>
+                        <span class="question-option-content"><span>{{ option.label }}</span><small v-if="option.description">{{ option.description }}</small></span>
+                        <Icon v-if="answerValues[item.question]?.split(', ').includes(option.label)" name="check" />
                       </button>
                     </div>
-                    <input v-model="answerValues[item.question]" placeholder="输入补充说明" />
+                    <input v-model="answerValues[item.question]" :aria-label="`${item.question}：自定义回答`" placeholder="输入自定义回答…" />
                   </div>
                   <div class="permission-actions">
                     <button type="button" class="secondary-button" @click="answerQuestions(false)">取消</button>
                     <button
                       type="button"
-                      class="secondary-button"
+                      class="secondary-button question-submit"
                       :disabled="question.questions.some(item => !answerValues[item.question]?.trim())"
                       @click="answerQuestions(true)"
                     >
                       提交
                     </button>
                   </div>
-                </div>
-
-                <div class="chat-compose">
+                </section>
+                  <ToolPermissionCard v-if="permission" :permission="permission" @decide="decide" />
+                  <div class="chat-compose">
                   <div v-if="chatAttachments.length" class="attachment-list">
                     <div v-for="filePath in chatAttachments" :key="filePath" class="attachment-chip">
                       <Icon name="file" />
@@ -153,7 +206,7 @@
                       <button
                         class="square-button"
                         type="button"
-                        :disabled="busy"
+                        :disabled="busy || sessionLoading"
                         aria-label="添加文件"
                         title="添加文件"
                         @click="pickChatFiles"
@@ -163,7 +216,7 @@
                       <button
                         class="workspace-button"
                         type="button"
-                        :disabled="busy"
+                        :disabled="busy || sessionLoading"
                         :title="currentWorkspace"
                         @click="pickWorkspace"
                       >
@@ -177,7 +230,7 @@
                         type="button"
                         class="chat-model"
                         :title="model"
-                        :disabled="busy"
+                        :disabled="busy || sessionLoading"
                         @click="openSettings"
                       >
                         {{ model }}
@@ -188,12 +241,13 @@
                         class="send-button"
                         type="button"
                         aria-label="运行"
-                        :disabled="!draft.trim()"
+                        :disabled="sessionLoading || !draft.trim()"
                         @click="sendDraft"
                       >
                         <Icon name="arrow-up" />
                       </button>
                     </div>
+                  </div>
                   </div>
                 </div>
               </div>
@@ -253,29 +307,82 @@ const navHistory = ref([{ type: 'home' }])
 const navIndex = ref(0)
 const messages = ref([])
 const busy = ref(false)
+const sessionLoading = ref(false)
+const loadingSessionTitle = ref('')
 const error = ref('')
 const model = ref('')
+const WORKSPACES_STORAGE_KEY = 'efrex:remembered-workspaces'
+const LAST_WORKSPACE_STORAGE_KEY = 'efrex:last-workspace'
+
+const readStoredWorkspaces = () => {
+  try {
+    const raw = window.localStorage?.getItem(WORKSPACES_STORAGE_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed.filter(item => typeof item === 'string' && item.trim()) : []
+  } catch {
+    return []
+  }
+}
+
+const readLastWorkspace = () => {
+  try {
+    return window.localStorage?.getItem(LAST_WORKSPACE_STORAGE_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
 const currentWorkspace = ref('')
+const rememberedWorkspaces = ref(readStoredWorkspaces())
 const sessions = ref([])
 const historySessions = ref([])
+
+const rememberWorkspace = workspace => {
+  if (!workspace) return
+  const next = [workspace, ...rememberedWorkspaces.value.filter(item => item !== workspace)].slice(0, 20)
+  rememberedWorkspaces.value = next
+  try {
+    window.localStorage?.setItem(WORKSPACES_STORAGE_KEY, JSON.stringify(next))
+    window.localStorage?.setItem(LAST_WORKSPACE_STORAGE_KEY, workspace)
+  } catch {}
+}
+
+const knownProjects = computed(() => {
+  const seen = new Set()
+  const list = []
+  const add = workspace => {
+    if (!workspace || seen.has(workspace)) return
+    seen.add(workspace)
+    list.push({
+      workspace,
+      name: workspace.split(/[\\/]/).filter(Boolean).pop() || workspace
+    })
+  }
+  add(currentWorkspace.value)
+  for (const workspace of rememberedWorkspaces.value) add(workspace)
+  for (const session of historySessions.value) add(session?.workspace)
+  return list
+})
 const activeSessionId = ref(null)
 const draft = ref('')
 const homeDraft = ref('')
 const chatAttachments = ref([])
-const permission = ref(null)
+const permissionQueue = ref([])
+const permission = computed(() => permissionQueue.value[0] || null)
+let decidingPermission = false
 const question = ref(null)
 const answerValues = ref({})
 const settingsOpen = ref(false)
 const settingsSnapshot = ref(null)
 const settingsSaving = ref(false)
 const settingsError = ref('')
-const now = ref(Date.now())
 const chatMessagesRef = ref(null)
 const autoScrollToBottom = ref(true)
 const copiedMessage = ref(null)
+const copiedConversation = ref(false)
 
 const conversationTitle = computed(
-  () => messages.value.find(item => item.role === 'user')?.content?.split('\n')[0]?.slice(0, 80) || '任务'
+  () => messages.value.find(item => item.role === 'user')?.content?.split('\n')[0]?.slice(0, 80) || loadingSessionTitle.value || '任务'
 )
 
 const ensureAssistant = () => {
@@ -284,7 +391,11 @@ const ensureAssistant = () => {
 }
 
 let unsubscribe
-let clock
+let resumeRequestId = 0
+let workspaceRequestId = 0
+let restoringWorkspace = null
+let pendingResume = null
+let pendingClear = false
 
 const refreshHistory = async () => {
   try {
@@ -292,11 +403,6 @@ const refreshHistory = async () => {
   } catch (cause) {
     error.value = cause.message
   }
-}
-
-const formatDuration = milliseconds => {
-  const seconds = Math.max(0, Math.floor((milliseconds || 0) / 1000))
-  return seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`
 }
 
 const handleMessagesScroll = () => {
@@ -309,6 +415,21 @@ const scrollToBottom = (force = false) => nextTick(() => {
   const element = chatMessagesRef.value
   if (element && (force || autoScrollToBottom.value)) element.scrollTop = element.scrollHeight
 })
+
+const copyConversation = async () => {
+  const text = messages.value
+    .filter(item => item.content)
+    .map(item => `${item.role === 'user' ? '用户' : '助手'}：\n${item.content}`)
+    .join('\n\n')
+  if (!text) return
+  try {
+    await navigator.clipboard.writeText(text)
+    copiedConversation.value = true
+    setTimeout(() => { copiedConversation.value = false }, 1500)
+  } catch {
+    copiedConversation.value = false
+  }
+}
 
 const copyMessage = async message => {
   try {
@@ -333,13 +454,18 @@ const handleGlobalKeydown = event => {
 
 onMounted(() => {
   window.addEventListener('keydown', handleGlobalKeydown)
-  clock = setInterval(() => { now.value = Date.now() }, 1000)
-  void refreshHistory()
+  void refreshHistory().then(() => {
+    const lastWorkspace = readLastWorkspace()
+    if (lastWorkspace && !currentWorkspace.value) void switchWorkspace(lastWorkspace, { silent: true })
+  })
   unsubscribe = window.agent?.onEvent(payload => {
     const { type, message, model: nextModel } = payload
     if (type === 'ready' || type === 'settings') {
       model.value = nextModel || ''
-      if (type === 'ready' && payload.workspace) currentWorkspace.value = payload.workspace
+      if (type === 'ready' && payload.workspace) {
+        currentWorkspace.value = payload.workspace
+        rememberWorkspace(payload.workspace)
+      }
       if (payload.errors?.length) error.value = `配置文件存在 ${payload.errors.length} 个错误，请先修复。`
       else if (error.value.startsWith('配置文件存在')) error.value = ''
     }
@@ -348,20 +474,55 @@ onMounted(() => {
       scrollToBottom()
     }
     if (type === 'error') {
+      if (restoringWorkspace) {
+        restoringWorkspace = null
+        if (pendingResume) {
+          const next = pendingResume
+          pendingResume = null
+          if (next.requestId === resumeRequestId) void startResumeRequest(next.session, next.requestId)
+          return
+        }
+        if (pendingClear) {
+          pendingClear = false
+          void window.agent?.clear()
+          return
+        }
+      }
       error.value = message
       busy.value = false
-      permission.value = null
+      if (sessionLoading.value) {
+        sessionLoading.value = false
+        activeSessionId.value = null
+        loadingSessionTitle.value = ''
+      }
+      permissionQueue.value = []
       question.value = null
       if (messages.value.at(-1)?.role === 'assistant') finishAssistant(messages.value.at(-1), 'error')
       scrollToBottom()
     }
-    if (type === 'permission_request') permission.value = payload
+    if (type === 'permission_request' && !permissionQueue.value.some(item => item.id === payload.id)) {
+      permissionQueue.value.push(payload)
+    }
     if (type === 'question_request') {
       question.value = payload
       answerValues.value = {}
     }
     if (type === 'resumed') {
+      restoringWorkspace = null
+      if (pendingResume) {
+        const next = pendingResume
+        pendingResume = null
+        if (next.requestId === resumeRequestId) void startResumeRequest(next.session, next.requestId)
+        return
+      }
+      if (pendingClear) {
+        pendingClear = false
+        void window.agent?.clear()
+        return
+      }
+      if (!sessionLoading.value && !busy.value) return
       messages.value = restoreConversation(payload.messages)
+      sessionLoading.value = false
       busy.value = false
       autoScrollToBottom.value = true
       scrollToBottom(true)
@@ -378,23 +539,38 @@ onMounted(() => {
     }
     if (type === 'cleared') messages.value = []
     if (type === 'sessions') sessions.value = payload.sessions
+    if (type === 'session_active' && payload.id) {
+      activeSessionId.value = payload.id
+      if (!sessions.value.some(session => session.id === payload.id)) {
+        sessions.value = [{ id: payload.id, title: conversationTitle.value, date: new Date().toISOString() }, ...sessions.value]
+      }
+    }
     if (type === 'cancelled') {
       busy.value = false
-      permission.value = null
+      permissionQueue.value = []
       question.value = null
       if (messages.value.at(-1)?.role === 'assistant') finishAssistant(messages.value.at(-1), 'cancelled')
       scrollToBottom()
     }
     if (type === 'done' || type === 'exit') {
+      if (type === 'exit') {
+        restoringWorkspace = null
+        pendingResume = null
+        pendingClear = false
+        if (sessionLoading.value) {
+          sessionLoading.value = false
+          activeSessionId.value = null
+          loadingSessionTitle.value = ''
+        }
+      }
       busy.value = false
-      permission.value = null
+      permissionQueue.value = []
       question.value = null
       if (messages.value.at(-1)?.role === 'assistant' && messages.value.at(-1).status === 'running') {
         finishAssistant(messages.value.at(-1), type === 'exit' ? 'error' : 'done', Date.now(), payload.usage)
       }
       scrollToBottom()
       if (type === 'done') {
-        activeSessionId.value = sessions.value[0]?.id || activeSessionId.value
         void refreshHistory()
       }
     }
@@ -405,12 +581,13 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleGlobalKeydown)
   unsubscribe?.()
-  clearInterval(clock)
 })
 
 const send = async input => {
-  if (busy.value || !window.agent) return false
+  if (busy.value || sessionLoading.value || !window.agent) return false
+  const attachments = Array.from(input.attachments || [], path => String(path))
   error.value = ''
+  loadingSessionTitle.value = ''
   if (!currentWorkspace.value) {
     const workspace = await pickWorkspace()
     if (!workspace) return false
@@ -421,7 +598,7 @@ const send = async input => {
   autoScrollToBottom.value = true
   scrollToBottom(true)
   try {
-    await window.agent.send({ text: input.text, attachments: input.attachments || [], workspace: currentWorkspace.value })
+    await window.agent.send({ text: input.text, attachments, workspace: currentWorkspace.value })
     homeDraft.value = ''
     return true
   } catch (cause) {
@@ -435,22 +612,38 @@ const send = async input => {
   }
 }
 
-const switchWorkspace = async workspace => {
+const switchWorkspace = async (workspace, { silent = false } = {}) => {
   if (busy.value || !workspace || workspace === currentWorkspace.value) return
-  busy.value = true
+  const requestId = ++workspaceRequestId
+  resumeRequestId += 1
+  pendingResume = null
+  pendingClear = false
+  restoringWorkspace = null
+  sessionLoading.value = false
+  loadingSessionTitle.value = ''
   error.value = ''
   sessions.value = []
+  currentWorkspace.value = workspace
+  rememberWorkspace(workspace)
+  activeSessionId.value = null
+  messages.value = []
+  chatAttachments.value = []
+  void window.agent?.start({ workspace }).catch(cause => {
+    if (requestId !== workspaceRequestId) return
+    if (!silent) error.value = cause.message
+  })
+}
+
+const clearWorkspace = () => {
+  if (busy.value || !currentWorkspace.value) return
+  currentWorkspace.value = ''
+  activeSessionId.value = null
+  messages.value = []
+  sessions.value = []
+  chatAttachments.value = []
   try {
-    await window.agent?.start({ workspace })
-    currentWorkspace.value = workspace
-    activeSessionId.value = null
-    messages.value = []
-    chatAttachments.value = []
-  } catch (cause) {
-    error.value = cause.message
-  } finally {
-    busy.value = false
-  }
+    window.localStorage?.removeItem(LAST_WORKSPACE_STORAGE_KEY)
+  } catch {}
 }
 
 const pickWorkspace = async () => {
@@ -492,7 +685,7 @@ const applyNavEntry = async entry => {
     return
   }
   if (entry.type === 'session') {
-    await resumeSession({ id: entry.id, workspace: entry.workspace }, false)
+    await resumeSession({ id: entry.id, workspace: entry.workspace, title: entry.title }, false)
   }
 }
 
@@ -519,26 +712,67 @@ const handleMenuAction = action => {
   else if (action === 'about') infoModal.value = 'about'
 }
 
-const resumeSession = async (session, recordNav = true) => {
-  if (busy.value) return
-  busy.value = true
-  error.value = ''
-  sessions.value = []
+const startResumeRequest = async (session, requestId) => {
+  if (!window.agent?.resume) {
+    if (requestId === resumeRequestId) sessionLoading.value = false
+    return
+  }
+  restoringWorkspace = session.workspace
   try {
-    await window.agent?.resume({ workspace: session.workspace, sessionId: session.id })
-    currentWorkspace.value = session.workspace
-    activeSessionId.value = session.id
-    chatAttachments.value = []
-    if (recordNav) pushNav({ type: 'session', id: session.id, workspace: session.workspace })
+    await window.agent.resume({ workspace: session.workspace, sessionId: session.id })
   } catch (cause) {
+    if (restoringWorkspace === session.workspace) restoringWorkspace = null
+    if (requestId !== resumeRequestId) return
+    sessionLoading.value = false
+    activeSessionId.value = null
+    loadingSessionTitle.value = ''
     error.value = cause.message
-    busy.value = false
   }
 }
 
-const decide = allowed => {
-  window.agent?.permission({ id: permission.value.id, allowed })
-  permission.value = null
+const resumeSession = async (session, recordNav = true) => {
+  if (busy.value || !session?.id || !session?.workspace) return
+  if (
+    activeSessionId.value === session.id
+    && currentWorkspace.value === session.workspace
+    && (sessionLoading.value || messages.value.length > 0)
+  ) return
+  resumeRequestId += 1
+  const requestId = resumeRequestId
+  const sameWorkspace = session.workspace === currentWorkspace.value
+  error.value = ''
+  permissionQueue.value = []
+  question.value = null
+  messages.value = []
+  chatAttachments.value = []
+  activeSessionId.value = session.id
+  loadingSessionTitle.value = session.title || ''
+  currentWorkspace.value = session.workspace
+  if (!sameWorkspace) sessions.value = []
+  sessionLoading.value = true
+  if (recordNav) pushNav({ type: 'session', id: session.id, workspace: session.workspace, title: session.title || '' })
+  if (restoringWorkspace === session.workspace) {
+    pendingResume = { session, requestId }
+    pendingClear = false
+    return
+  }
+  pendingResume = null
+  pendingClear = false
+  await startResumeRequest(session, requestId)
+}
+
+const decide = async allowed => {
+  const current = permission.value
+  if (!current || decidingPermission) return
+  decidingPermission = true
+  try {
+    await window.agent.permission({ id: current.id, allowed })
+    permissionQueue.value = permissionQueue.value.filter(item => item.id !== current.id)
+  } catch (cause) {
+    error.value = cause.message
+  } finally {
+    decidingPermission = false
+  }
 }
 
 const chooseAnswer = (item, label) => {
@@ -553,18 +787,27 @@ const chooseAnswer = (item, label) => {
 }
 
 const answerQuestions = submit => {
-  window.agent?.answer({ id: question.value.id, answers: submit ? answerValues.value : null })
+  window.agent?.answer({ id: question.value.id, answers: submit ? { ...answerValues.value } : null })
   question.value = null
 }
 
 const newChat = async (recordNav = true) => {
   if (busy.value) return
-  await window.agent?.clear()
+  resumeRequestId += 1
+  pendingResume = null
+  const wasRestoring = Boolean(restoringWorkspace)
+  sessionLoading.value = false
+  loadingSessionTitle.value = ''
   messages.value = []
   activeSessionId.value = null
   error.value = ''
   busy.value = false
   if (recordNav) pushNav({ type: 'home' })
+  if (wasRestoring) {
+    pendingClear = true
+    return
+  }
+  await window.agent?.clear()
 }
 
 const openSettings = async () => {

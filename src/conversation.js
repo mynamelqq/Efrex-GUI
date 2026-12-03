@@ -1,8 +1,11 @@
 const emptyStep = () => ({ reasoning: '', content: '', tools: [], startedAt: null })
 
+const controlTexts = ['No response requested.', '[Request interrupted by user]', '[Request interrupted by user for tool use]']
+const cleanMessageText = text => controlTexts.includes(String(text || '').trim()) ? '' : text
+
 export const createAssistant = (now = Date.now()) => ({
   role: 'assistant', content: '', steps: [], currentStep: emptyStep(),
-  thinkingExpanded: true, attachmentLoading: false, status: 'running',
+  thinkingExpanded: false, attachmentLoading: false, status: 'running',
   runStartedAt: now, runEndedAt: null, usage: null
 })
 
@@ -37,7 +40,14 @@ export const appendReasoning = (assistant, text, now = Date.now()) => {
 
 export const appendText = (assistant, text) => {
   if (!text) return
-  assistant.content += text
+  const content = (assistant.pendingControlText || '') + assistant.content + text
+  if (controlTexts.some(value => value.startsWith(content.trim()))) {
+    assistant.pendingControlText = content
+    assistant.content = ''
+  } else {
+    assistant.pendingControlText = ''
+    assistant.content = cleanMessageText(content)
+  }
   assistant.attachmentLoading = false
 }
 
@@ -88,6 +98,8 @@ export const mergeUsage = (assistant, usage) => {
 }
 
 export const finishAssistant = (assistant, status = 'done', now = Date.now(), usage) => {
+  assistant.pendingControlText = ''
+  assistant.content = cleanMessageText(assistant.content)
   archiveStep(assistant, now)
   assistant.attachmentLoading = false
   assistant.status = status
@@ -122,7 +134,10 @@ export const applyAgentEvent = (assistant, payload, now = Date.now()) => {
   if (event.type === 'assistant') {
     const blocks = Array.isArray(event.message?.content) ? event.message.content : []
     const text = blocks.filter(block => block.type === 'text').map(block => block.text || '').join('')
-    if (text) assistant.content = text
+    if (text) {
+      assistant.pendingControlText = ''
+      assistant.content = cleanMessageText(text)
+    }
     const reasoning = blocks.filter(block => block.type === 'thinking').map(block => block.thinking || '').join('')
     if (reasoning && !assistant.currentStep.reasoning) appendReasoning(assistant, reasoning, now)
     for (const block of blocks.filter(block => block.type === 'tool_use')) addTool(assistant, { id: block.id, name: block.name, input: block.input })
@@ -138,6 +153,7 @@ export const restoreConversation = (flat, now = Date.now()) => {
   const result = []
   let assistant = null
   for (const item of flat || []) {
+    if ((item.role === 'user' || item.role === 'assistant') && item.content && !cleanMessageText(item.content) && !item.reasoning) continue
     if (item.role === 'user') {
       if (assistant) { finishAssistant(assistant, 'done', now); assistant = null }
       result.push({ role: 'user', content: item.content || '', attachments: item.attachments || [] })

@@ -11,16 +11,78 @@
           <Icon name="laptop" />
           <span>此计算机</span>
         </span>
-        <button
-          type="button"
-          class="context-item"
-          :disabled="busy"
-          :title="workspace || '选择项目目录'"
-          @click="$emit('select-workspace')"
-        >
-          <Icon name="folder" />
-          <span>{{ workspace ? getNameFromPath(workspace) : '选择项目' }}</span>
-        </button>
+        <div ref="projectPicker" class="project-picker">
+          <button
+            type="button"
+            class="context-item"
+            :class="{ 'is-open': isProjectMenuOpen }"
+            :disabled="busy"
+            :title="workspace || '选择项目'"
+            aria-haspopup="menu"
+            :aria-expanded="isProjectMenuOpen"
+            @click="toggleProjectMenu"
+          >
+            <Icon name="project-folder" />
+            <span>{{ workspace ? getNameFromPath(workspace) : '选择项目' }}</span>
+          </button>
+
+          <Transition name="project-menu">
+            <div v-if="isProjectMenuOpen" class="project-menu" role="menu">
+              <div class="project-menu-search">
+                <Icon name="search" />
+                <input
+                  ref="projectSearchInput"
+                  v-model.trim="projectQuery"
+                  type="text"
+                  placeholder="搜索项目"
+                  aria-label="搜索项目"
+                  @keydown.escape="isProjectMenuOpen = false"
+                />
+              </div>
+
+              <div class="project-menu-divider"></div>
+
+              <div class="project-menu-list">
+                <button
+                  v-for="item in filteredProjects"
+                  :key="item.workspace"
+                  type="button"
+                  role="menuitem"
+                  class="project-menu-item"
+                  :class="{ 'is-active': item.workspace === workspace }"
+                  :title="item.workspace"
+                  @click="selectProject(item.workspace)"
+                >
+                  <Icon name="project-folder" />
+                  <span class="project-menu-name">{{ item.name }}</span>
+                  <Icon v-if="item.workspace === workspace" name="check" class="project-menu-check" />
+                </button>
+                <div v-if="!filteredProjects.length" class="project-menu-empty">
+                  {{ projectQuery ? '未找到匹配项目' : '暂无已记录项目' }}
+                </div>
+              </div>
+
+              <div class="project-menu-divider"></div>
+
+              <div class="project-menu-actions">
+                <button type="button" role="menuitem" class="project-menu-action" @click="chooseOtherProject">
+                  <Icon name="plus" />
+                  <span>选择其他项目</span>
+                </button>
+                <button
+                  v-if="workspace"
+                  type="button"
+                  role="menuitem"
+                  class="project-menu-action"
+                  @click="clearProject"
+                >
+                  <Icon name="close" />
+                  <span>不在项目中工作</span>
+                </button>
+              </div>
+            </div>
+          </Transition>
+        </div>
       </div>
 
       <div class="composer">
@@ -99,17 +161,25 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 
 const props = defineProps({
   modelValue: { type: String, default: '' },
   model: { type: String, default: '' },
   workspace: { type: String, default: '' },
+  projects: { type: Array, default: () => [] },
   busy: Boolean
 })
 
-const emit = defineEmits(['update:modelValue', 'send', 'workspace-change', 'select-workspace', 'open-settings'])
+const emit = defineEmits([
+  'update:modelValue',
+  'send',
+  'workspace-change',
+  'select-workspace',
+  'clear-workspace',
+  'open-settings'
+])
 
 const draft = computed({
   get: () => props.modelValue,
@@ -123,7 +193,43 @@ const submit = () => {
 
 const attachmentPicker = ref(null)
 const isAttachmentMenuOpen = ref(false)
+const projectPicker = ref(null)
+const projectSearchInput = ref(null)
+const isProjectMenuOpen = ref(false)
+const projectQuery = ref('')
 const attachments = ref([])
+
+const filteredProjects = computed(() => {
+  const q = projectQuery.value.toLowerCase()
+  if (!q) return props.projects
+  return props.projects.filter(item =>
+    item.name.toLowerCase().includes(q) || item.workspace.toLowerCase().includes(q)
+  )
+})
+
+const toggleProjectMenu = () => {
+  if (props.busy) return
+  isProjectMenuOpen.value = !isProjectMenuOpen.value
+  if (isProjectMenuOpen.value) {
+    projectQuery.value = ''
+    nextTick(() => projectSearchInput.value?.focus())
+  }
+}
+
+const selectProject = workspace => {
+  isProjectMenuOpen.value = false
+  if (workspace && workspace !== props.workspace) emit('workspace-change', workspace)
+}
+
+const chooseOtherProject = () => {
+  isProjectMenuOpen.value = false
+  emit('select-workspace')
+}
+
+const clearProject = () => {
+  isProjectMenuOpen.value = false
+  emit('clear-workspace')
+}
 
 watch(() => props.workspace, () => {
   attachments.value = []
@@ -152,19 +258,24 @@ const removeAttachment = path => {
   attachments.value = attachments.value.filter(attachment => attachment.path !== path)
 }
 
-const closeAttachmentMenu = event => {
+const closeMenus = event => {
   if (event.type === 'keydown' && event.key !== 'Escape') return
-  if (event.type === 'click' && attachmentPicker.value?.contains(event.target)) return
+  if (event.type === 'click') {
+    if (!attachmentPicker.value?.contains(event.target)) isAttachmentMenuOpen.value = false
+    if (!projectPicker.value?.contains(event.target)) isProjectMenuOpen.value = false
+    return
+  }
   isAttachmentMenuOpen.value = false
+  isProjectMenuOpen.value = false
 }
 
 onMounted(() => {
-  document.addEventListener('click', closeAttachmentMenu)
-  document.addEventListener('keydown', closeAttachmentMenu)
+  document.addEventListener('click', closeMenus)
+  document.addEventListener('keydown', closeMenus)
 })
 
 onBeforeUnmount(() => {
-  document.removeEventListener('click', closeAttachmentMenu)
-  document.removeEventListener('keydown', closeAttachmentMenu)
+  document.removeEventListener('click', closeMenus)
+  document.removeEventListener('keydown', closeMenus)
 })
 </script>

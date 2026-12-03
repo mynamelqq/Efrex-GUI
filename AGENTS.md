@@ -31,10 +31,9 @@ Use one clear entry point for each action. Keep sidebar actions lightweight, wit
 
 No test framework or coverage threshold is configured. For changes, run `npm run build`, launch with `npm start`, and exercise affected interactions such as window controls and attachment dialogs. If tests are added, place them beside the feature or under a clearly named `tests/` directory and add a corresponding npm script.
 
-## Commit & Pull Request Guidelines
-
-Existing commits use short imperative descriptions (for example, `Refine window drag and text selection`). Follow that style, keeping each commit focused. Pull requests should explain the user-visible change, list validation commands, link related issues when applicable, and include screenshots or a short recording for visual/UI changes.
 输出 CSS 时请遵守：
 1. 每个选择器单独成行，规则块用 { } 换行展开
 2. 每条声明单独一行，以分号结尾
 遵循极简主义设计原则，严格控制界面文字数量。仅保留实现功能、交互操作和必要信息展示所需的文字。
+图标采用了典型的 “现代极简圆角线性（Rounded Minimalist Outline）” 风格
+这个项目由终端react-ink项目迁移而来F:/ChatUI-Cli,可以参考对应的组件已经复制到../agent/src/components,但是区别于终端组件，GUI组件要有更好的图形质感

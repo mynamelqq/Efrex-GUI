@@ -95,32 +95,40 @@
             :title="project.workspace"
             @click="toggleProject(project.workspace)"
           >
-            <Icon name="folder" />
+            <Icon :name="collapsed.has(project.workspace) ? 'project-folder' : 'project-folder-open'" />
             <span>{{ project.name }}</span>
           </button>
-          <div v-if="!collapsed.has(project.workspace)" class="sidebar-sessions">
-            <button
-              v-for="session in visibleSessions(project)"
-              :key="session.id"
-              type="button"
-              class="recent-link"
-              :class="{ 'is-active': activeSessionId === session.id && workspace === project.workspace }"
-              :disabled="busy"
-              :title="session.title"
-              @click="$emit('resume', session)"
-            >
-              <span>{{ session.title }}</span>
-            </button>
-            <button
-              v-if="project.sessions.length > 5 && !searchQuery"
-              type="button"
-              class="sidebar-show-more"
-              :aria-expanded="expanded.has(project.workspace)"
-              @click="toggleExpanded(project.workspace)"
-            >
-              {{ expanded.has(project.workspace) ? '收起' : '展开显示' }}
-            </button>
-            <div v-if="!project.sessions.length" class="sidebar-empty">暂无任务记录</div>
+          <div
+            class="accordion-panel"
+            :class="{ 'is-open': !collapsed.has(project.workspace) }"
+            :aria-hidden="collapsed.has(project.workspace)"
+          >
+            <div class="accordion-inner">
+              <div class="sidebar-sessions">
+                <button
+                  v-for="session in visibleSessions(project)"
+                  :key="session.id"
+                  type="button"
+                  class="recent-link"
+                  :class="{ 'is-active': activeSessionId === session.id && workspace === project.workspace }"
+                  :disabled="busy"
+                  :title="activeSessionId === session.id && workspace === project.workspace ? activeTitle || session.title : session.title"
+                  @click="$emit('resume', session)"
+                >
+                  <span>{{ activeSessionId === session.id && workspace === project.workspace ? activeTitle || session.title : session.title }}</span>
+                </button>
+                <button
+                  v-if="project.sessions.length > 5 && !searchQuery"
+                  type="button"
+                  class="sidebar-show-more"
+                  :aria-expanded="expanded.has(project.workspace)"
+                  @click="toggleExpanded(project.workspace)"
+                >
+                  {{ expanded.has(project.workspace) ? '收起' : '展开显示' }}
+                </button>
+                <div v-if="!project.sessions.length" class="sidebar-empty">暂无任务记录</div>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -140,6 +148,7 @@ const props = defineProps({
   sessions: { type: Array, default: () => [] },
   historySessions: { type: Array, default: () => [] },
   activeSessionId: { type: String, default: null },
+  activeTitle: { type: String, default: '' },
   busy: Boolean,
   workspace: { type: String, default: '' },
   open: { type: Boolean, default: true }

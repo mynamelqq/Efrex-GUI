@@ -1,5 +1,5 @@
 import { createInterface } from 'node:readline'
-import { regenerateSessionId } from '../src/bootstrap/state.js'
+import { getSessionId, regenerateSessionId } from '../src/bootstrap/state.js'
 import { setup } from '../src/setup.js'
 import { enableConfigs } from '../src/utils/config.js'
 import { applySafeConfigEnvironmentVariables, getSettingsWithErrors, getSettingsForSource, updateSettingsForSource } from '../src/utils/settings/settings.js'
@@ -17,7 +17,7 @@ import { randomUUID } from 'node:crypto'
 import { applySettingsChange } from '../src/utils/settings/applySettingsChange.js'
 import { getSettingsFilePathForSource, SETTING_SOURCES } from '../src/utils/settings/settings.js'
 import { statSync } from 'node:fs'
-import { readFile, stat } from 'node:fs/promises'
+import { open, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { recordTranscript, flushTranscript, resetSessionFilePointer, loadMessageLogs, loadAllProjectsMessageLogs } from '../src/utils/sessionStorage.js'
 import { loadConversationForResume } from '../src/utils/conservationRecovery.js'
@@ -32,16 +32,39 @@ import { clearOpenAIClientCache } from '../src/services/api/openai/client.js'
 import { resetSettings as resetAuxiliaryClientSettings } from '../src/openai.js'
 
 const output = (event: unknown) => process.stdout.write(`${JSON.stringify(event)}\n`)
+async function displayTitle(log: { fullPath: string; customTitle?: string; firstPrompt?: string }) {
+  const fallback = log.firstPrompt || log.customTitle || '未命名对话'
+  let file
+  try {
+    file = await open(log.fullPath, 'r')
+    const buffer = Buffer.alloc(64 * 1024)
+    const { bytesRead } = await file.read(buffer, 0, buffer.length, 0)
+    const lines = buffer.toString('utf8', 0, bytesRead).split('\n')
+    if (bytesRead === buffer.length) lines.pop()
+    for (const line of lines) {
+      if (!line.includes('"type":"user"') && !line.includes('"type": "user"')) continue
+      try {
+        const entry = JSON.parse(line) as Message
+        if (entry.type !== 'user' || entry.isMeta || entry.isVisibleInTranscriptOnly) continue
+        if (Array.isArray(entry.message?.content) && entry.message.content.some(block => block.type === 'tool_result')) continue
+        const title = getUserMessageText(entry)?.split('\n')[0]?.trim().slice(0, 80)
+        if (title) return title
+      } catch { /* Skip malformed or incomplete records. */ }
+    }
+  } catch { /* Fall back to indexed metadata. */ }
+  finally { await file?.close() }
+  return fallback
+}
 if (process.argv.includes('--history')) {
   const logs = await loadAllProjectsMessageLogs(20, { initialEnrichCount: 100 })
   output({
     type: 'history',
-    sessions: logs.filter(log => log.sessionId && log.projectPath).map(log => ({
+    sessions: await Promise.all(logs.filter(log => log.sessionId && log.projectPath).map(async log => ({
       id: log.sessionId,
       workspace: log.projectPath,
-      title: log.customTitle || log.firstPrompt || '未命名对话',
+      title: await displayTitle(log),
       date: log.date
-    }))
+    })))
   })
   process.exit(0)
 }
@@ -149,7 +172,7 @@ function saveConnectionSettings(value: unknown) {
 }
 async function publishSessions() {
   const sessions = (await loadMessageLogs(20)).slice(0, 20)
-  output({ type: 'sessions', sessions: sessions.map(session => ({ id: session.sessionId, title: session.customTitle || session.firstPrompt || '未命名对话', date: session.date })) })
+  output({ type: 'sessions', sessions: await Promise.all(sessions.map(async session => ({ id: session.sessionId, title: await displayTitle(session), date: session.date }))) })
 }
 void publishSessions().catch(() => {})
 async function loadMcp(reconnect: boolean) {
@@ -181,10 +204,10 @@ function scheduleMcpReload() {
     if (!mcpReloadPending) return
     mcpReloadPending = false
     await loadMcp(true)
-  }).catch(error => output({ type: 'mcp_error', message: error instanceof Error ? error.message : String(error) }))
+  }).catch(error => { output({ type: 'mcp_error', message: error instanceof Error ? error.message : String(error) }) })
 }
-mcpLoad = loadMcp(false).catch(error => output({ type: 'mcp_error', message: error instanceof Error ? error.message : String(error) }))
-const commandsReady = getCommands(workspace).then(commands => { cliCommands = commands }).catch(error => output({ type: 'command_error', message: error instanceof Error ? error.message : String(error) }))
+mcpLoad = loadMcp(false).catch(error => { output({ type: 'mcp_error', message: error instanceof Error ? error.message : String(error) }) })
+const commandsReady = getCommands(workspace).then(commands => { cliCommands = commands }).catch(error => { output({ type: 'command_error', message: error instanceof Error ? error.message : String(error) }) })
 for (let directory = workspace; ; directory = path.dirname(directory)) {
   const file = path.join(directory, '.mcp.json')
   mcpSignatures.set(file, signature(file))
@@ -252,13 +275,22 @@ async function send(text: string, attachments: string[] = []) {
   const runStartedAt = Date.now()
   const runUsage = { inputTokens: 0, outputTokens: 0, cachedTokens: 0 }
   try {
-    await Promise.all([mcpLoad, commandsReady])
+    await commandsReady
     const tools = assembleToolPool(state.toolPermissionContext, state.mcp.tools)
+    let toolPool = tools
+    let mcpToolsSnapshot = state.mcp.tools
     const toolUseContext = {
       options: {
         commands: [...cliCommands, ...state.mcp.commands], tools, debug: false, verbose: false,
         thinkingConfig: { type: 'disabled' }, mainLoopModel: state.mainLoopModel,
-        isNonInteractiveSession: false, mcpClients: state.mcp.clients
+        isNonInteractiveSession: false, mcpClients: state.mcp.clients,
+        refreshTools: () => {
+          if (mcpToolsSnapshot !== state.mcp.tools) {
+            mcpToolsSnapshot = state.mcp.tools
+            toolPool = assembleToolPool(state.toolPermissionContext, mcpToolsSnapshot)
+          }
+          return toolPool
+        }
       },
       abortController: controller,
       readFileState: fileState,
@@ -319,6 +351,7 @@ async function send(text: string, attachments: string[] = []) {
       if (message.type === 'user') output({ type: 'message', message })
     }
     transcriptParent = await recordTranscript(prepared.messages.filter(message => message.type === 'user' || message.type === 'assistant') as Message[], transcriptParent ?? undefined, messages)
+    output({ type: 'session_active', id: getSessionId() })
     if (controller.signal.aborted) throw new Error('Request cancelled')
     const systemPrompt = asSystemPrompt(await getSystemPrompt(tools, state.mainLoopModel, [], state.mcp.clients))
     for await (const event of query({
@@ -326,15 +359,23 @@ async function send(text: string, attachments: string[] = []) {
       userContext: await getUserContext(), systemContext: await getSystemContext(),
       toolUseContext: toolUseContext as never,
       canUseTool: async (tool, input, context, assistantMessage, toolUseID) => {
+        const cancelledDecision = () => ({
+          behavior: 'deny' as const,
+          message: '请求已取消',
+          decisionReason: { type: 'other' as const, reason: 'User cancelled in desktop UI' }
+        })
         if (tool.name === 'AskUserQuestion') {
           const id = randomUUID()
+          if (controller?.signal.aborted) return cancelledDecision()
+          const answerPromise = new Promise<Record<string, string> | null>(resolve => pendingQuestions.set(id, resolve))
           output({ type: 'question_request', id, questions: input.questions })
-          const answers = await new Promise<Record<string, string> | null>(resolve => pendingQuestions.set(id, resolve))
+          const answers = await answerPromise
           return answers
             ? { behavior: 'allow', updatedInput: { ...input, answers } }
             : { behavior: 'deny', message: '用户取消了提问', decisionReason: { type: 'other', reason: 'User cancelled question' } }
         }
         const decision = await hasPermissionsToUseTool(tool, input, context, assistantMessage, toolUseID)
+        if (controller?.signal.aborted) return cancelledDecision()
         if (decision.behavior === 'allow' || decision.behavior === 'deny') return decision
         const id = randomUUID()
         const description = await tool.description(input as never, {
@@ -342,25 +383,28 @@ async function send(text: string, attachments: string[] = []) {
           toolPermissionContext: state.toolPermissionContext,
           tools
         })
+        if (controller?.signal.aborted) return cancelledDecision()
+        const approvalPromise = new Promise<boolean>(resolve => pendingPermissions.set(id, resolve))
         output({ type: 'permission_request', id, tool: tool.name, input, description })
-        const allowed = await new Promise<boolean>(resolve => pendingPermissions.set(id, resolve))
+        const allowed = await approvalPromise
         return allowed
-          ? { behavior: 'allow', updatedInput: input }
+          ? { behavior: 'allow', updatedInput: decision.updatedInput ?? input }
           : { behavior: 'deny', message: '用户拒绝了工具调用', decisionReason: { type: 'other', reason: 'User denied in desktop UI' } }
       },
       querySource: 'repl_main_thread'
     })) {
-      if (event.type === 'stream_event' && event.event?.type === 'message_delta') {
-        const usage = event.event.usage
-        if (usage) {
-          runUsage.inputTokens += usage.input_tokens || 0
-          runUsage.outputTokens += usage.output_tokens || 0
-          runUsage.cachedTokens += usage.cache_read_input_tokens || 0
+      if (event.type === 'stream_event' && event.event && typeof event.event === 'object' && 'type' in event.event && event.event.type === 'message_delta') {
+        const usage = 'usage' in event.event ? event.event.usage : undefined
+        if (usage && typeof usage === 'object') {
+          const counts = usage as Record<string, number>
+          runUsage.inputTokens += counts.input_tokens || 0
+          runUsage.outputTokens += counts.output_tokens || 0
+          runUsage.cachedTokens += counts.cache_read_input_tokens || 0
         }
       }
-      if (event.type === 'assistant' || event.type === 'user') {
-        messages.push(event as never)
-        transcriptParent = await recordTranscript([event], transcriptParent ?? undefined, messages)
+      if ((event.type === 'assistant' || event.type === 'user') && 'uuid' in event && 'message' in event) {
+        messages.push(event as Message)
+        transcriptParent = await recordTranscript([event as Message], transcriptParent ?? undefined, messages)
       }
       output({ type: 'event', event })
     }
@@ -431,17 +475,19 @@ async function resume(sessionId?: string, fromSend = false) {
   }
 }
 
+function cancelCurrentRun() {
+  controller?.abort('user-cancel')
+  for (const resolve of pendingPermissions.values()) resolve(false)
+  pendingPermissions.clear()
+  for (const resolve of pendingQuestions.values()) resolve(null)
+  pendingQuestions.clear()
+}
+
 for await (const line of createInterface({ input: process.stdin })) {
   try {
     const command = JSON.parse(line)
     if (command.type === 'send' && typeof command.text === 'string') void send(command.text, Array.isArray(command.attachments) ? command.attachments : []).catch(error => output({ type: 'error', message: error.message }))
-    if (command.type === 'cancel') {
-      controller?.abort('user-cancel')
-      for (const resolve of pendingPermissions.values()) resolve(false)
-      pendingPermissions.clear()
-      for (const resolve of pendingQuestions.values()) resolve(null)
-      pendingQuestions.clear()
-    }
+    if (command.type === 'cancel') cancelCurrentRun()
     if (command.type === 'clear' && !controller && !restoring) {
       messages = []
       transcriptParent = null

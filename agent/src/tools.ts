@@ -15,16 +15,20 @@ import { TaskUpdateTool } from 'src/tools/TaskUpdateTool/TaskUpdateTool.js'
 import { TaskListTool } from 'src/tools/TaskListTool/TaskListTool.js'
 import { AskUserQuestionTool } from './tools/AskUserQuestionTool/AskUserQuestionTool'
 import { uniqBy } from 'lodash'
+import { WebSearchTool } from './tools/WebSearchTool/WebSearchTool'
+import { WebScrapeTool } from './tools/WebScrapeTool/WebScrapeTool'
 export function getAllBaseTools():Tools{
     return [
-        // BashTool,
-        PowerShellTool,
+        BashTool,
+        // PowerShellTool,
         GlobTool,
         GrepTool,
-        FileEditTool,
-        FileReadTool,
-        FileWriteTool,
-      AskUserQuestionTool,
+        // FileEditTool,
+        // FileReadTool,
+        // FileWriteTool,
+        WebSearchTool,WebScrapeTool,
+
+      // AskUserQuestionTool,
       ...(isTodoV2Enabled()
       ? [TaskCreateTool, TaskGetTool, TaskUpdateTool, TaskListTool]
       : []),

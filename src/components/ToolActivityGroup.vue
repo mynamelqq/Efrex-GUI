@@ -3,10 +3,14 @@
     <button type="button" class="tool-activity-toggle" :aria-expanded="expanded" @click="expanded = !expanded">
       <Icon :name="hasRead ? 'book' : 'terminal'" />
       <span>{{ summary }}</span>
-      <Icon name="chevron-down" class="tool-activity-chevron" :class="{ expanded }" />
+      <Icon name="chevron-right" class="tool-activity-chevron" :class="{ expanded }" />
     </button>
-    <div v-if="expanded" class="tool-activity-list">
-      <ToolCallCard v-for="(tool, index) in tools" :key="tool.id || index" :tool="tool" />
+    <div class="accordion-panel" :class="{ 'is-open': expanded }" :aria-hidden="!expanded">
+      <div class="accordion-inner">
+        <div class="tool-activity-list">
+          <ToolCallCard v-for="(tool, index) in tools" :key="tool.id || index" :tool="tool" />
+        </div>
+      </div>
     </div>
   </div>
 </template>
@@ -17,7 +21,7 @@ import Icon from './Icon.vue'
 import ToolCallCard from './ToolCallCard.vue'
 
 const props = defineProps({ tools: { type: Array, required: true } })
-const expanded = ref(true)
+const expanded = ref(false)
 const kind = tool => {
   const name = String(tool.name || '').toLowerCase()
   if (/read|glob|grep/.test(name)) return 'read'

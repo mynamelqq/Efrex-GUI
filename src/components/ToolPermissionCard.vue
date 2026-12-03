@@ -1,112 +1,233 @@
 <template>
-  <section class="tool-permission" aria-labelledby="tool-permission-title">
+  <section class="tool-permission" role="dialog" aria-labelledby="tool-permission-title">
     <div class="permission-heading">
-      <span class="permission-icon"><Icon name="terminal" /></span>
-      <div class="permission-heading-text">
-        <span class="permission-label">工具执行确认</span>
-        <h3 id="tool-permission-title">{{ permission.tool }}</h3>
-      </div>
+      <span class="permission-icon"><Icon :name="toolIcon" /></span>
+      <h3 id="tool-permission-title">{{ toolTitle }}</h3>
     </div>
 
-    <p v-if="permission.description" class="permission-description">{{ permission.description }}</p>
-
-    <div v-if="permission.input !== undefined" class="permission-input">
-      <span class="permission-section-label">调用参数</span>
-      <pre>{{ JSON.stringify(permission.input, null, 2) }}</pre>
+    <div v-if="isWebSearch" class="permission-web">
+      <p class="permission-search-query">{{ parsedInput?.query || parsedInput?.search_query || parsedInput?.q || '' }}</p>
+      <span v-if="parsedInput?.limit" class="permission-web-meta">最多 {{ parsedInput.limit }} 条结果</span>
+    </div>
+    <div v-else-if="isWebFetch" class="permission-web">
+      <div class="permission-web-site"><Icon name="laptop" /><span>{{ webHost }}</span></div>
+      <p class="permission-web-url">{{ parsedInput?.url || '' }}</p>
+    </div>
+    <div v-else-if="visibleInput !== null" class="permission-input">
+      <pre>{{ visibleInput }}</pre>
     </div>
 
     <div class="permission-buttons">
-      <button class="permission-allow" type="button" @click="$emit('decide', true)">允许本次</button>
-      <button class="permission-deny" type="button" @click="$emit('decide', false)">拒绝</button>
+      <button class="permission-allow" type="button" @click="$emit('decide', true)"><span class="permission-number">1</span>允许本次<Icon name="check" /></button>
+      <button class="permission-deny" type="button" @click="$emit('decide', false)"><span class="permission-number">2</span>拒绝</button>
     </div>
   </section>
 </template>
 
 <script setup>
+import { computed } from 'vue'
 import Icon from './Icon.vue'
 
-defineProps({
+const props = defineProps({
   permission: { type: Object, required: true }
 })
 
 defineEmits(['decide'])
+
+const toolName = computed(() => String(props.permission.tool || '工具'))
+const normalizedName = computed(() => toolName.value.toLowerCase().replace(/[^a-z]/g, ''))
+const isWebSearch = computed(() => /websearch$/.test(normalizedName.value))
+const isWebFetch = computed(() => /web(scrape|fetch)$/.test(normalizedName.value))
+const toolTitle = computed(() => {
+  if (isWebSearch.value) return '允许搜索网页？'
+  if (isWebFetch.value) return '允许读取网页？'
+  const names = {
+    read: '允许读取文件？',
+    write: '允许写入文件？',
+    edit: '允许编辑文件？',
+    glob: '允许查找文件？',
+    grep: '允许搜索文件内容？',
+    powershell: '允许运行 PowerShell 命令？',
+    bash: '允许运行 Bash 命令？',
+    websearch: '允许搜索网页？'
+  }
+  return names[normalizedName.value] || toolName.value
+})
+const toolIcon = computed(() => {
+  if (/read|file|write|edit/.test(normalizedName.value)) return 'file'
+  if (/glob|grep|search|webfetch|webscrape/.test(normalizedName.value)) return 'search'
+  if (/bash|shell|powershell|terminal|exec/.test(normalizedName.value)) return 'terminal'
+  return 'code'
+})
+const parsedInput = computed(() => {
+  const input = props.permission.input
+  if (typeof input !== 'string') return input
+  try {
+    return JSON.parse(input)
+  } catch {
+    return input
+  }
+})
+const command = computed(() => {
+  const input = parsedInput.value
+  return input && typeof input === 'object' ? input.command : null
+})
+const webHost = computed(() => {
+  try {
+    return new URL(parsedInput.value?.url).hostname
+  } catch {
+    return '网页'
+  }
+})
+const visibleInput = computed(() => {
+  if (props.permission.input === undefined) return null
+  if (command.value) return String(command.value)
+  const input = parsedInput.value
+  if (input && typeof input === 'object' && /^(read|glob|grep)$/.test(normalizedName.value)) {
+    return Object.entries(input).map(([key, value]) => ['file_path', 'path'].includes(key) ? String(value) : `${key}: ${typeof value === 'string' ? value : JSON.stringify(value)}`).join('\n')
+  }
+  return typeof parsedInput.value === 'string'
+    ? parsedInput.value
+    : JSON.stringify(parsedInput.value, null, 2)
+})
 </script>
 
 <style scoped>
-.tool-permission {
+.permission-web {
+  padding: 12px 14px;
+  border-radius: 11px;
+  background: #f5f5f6;
+}
+
+.permission-search-query {
+  margin: 0;
+  color: #30343a;
+  font-size: 14px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.permission-web-meta {
+  display: block;
+  margin-top: 6px;
+  color: #8b919a;
+  font-size: 12px;
+}
+
+.permission-web-site {
   display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #454c57;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.permission-web-site :deep(.icon) {
+  width: 15px;
+  height: 15px;
+  color: #858c96;
+}
+
+.permission-web-url {
+  margin: 6px 0 0;
+  color: #858c96;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.tool-permission {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 10;
+  display: flex;
+  width: 100%;
+  max-height: min(58vh, 520px);
   flex-direction: column;
-  gap: 16px;
-  max-height: min(52vh, 480px);
-  margin: 8px 0 14px;
-  padding: 20px;
+  gap: 10px;
+  padding: 12px;
   overflow-y: auto;
-  border: 1px solid rgba(0, 0, 0, .06);
-  border-radius: 16px;
+  border: 1px solid rgba(0, 0, 0, .08);
+  border-radius: 18px;
   background: #fff;
+  box-shadow: 0 6px 24px rgba(25, 28, 33, .07);
   color: #1f2329;
+  animation: permission-appear 140ms ease-out;
 }
 
 .permission-heading {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
+  padding: 2px 5px;
   min-width: 0;
 }
 
 .permission-icon {
   display: grid;
-  width: 36px;
-  height: 36px;
+  width: 20px;
+  height: 20px;
   flex: none;
   place-items: center;
-  border-radius: 10px;
-  background: #f7f7f8;
-  color: #646a73;
+  border-radius: 11px;
+  background: transparent;
+  color: #4f5661;
 }
 
-.permission-icon :deep(svg) {
+.permission-icon :deep(.icon) {
   width: 18px;
   height: 18px;
-  stroke-width: 1.5;
+  stroke-width: 1.65;
 }
 
-.permission-heading-text { min-width: 0; }
-.permission-label, .permission-section-label {
-  color: #8f959e;
+.permission-heading-text {
+  min-width: 0;
+}
+
+.permission-label,
+.permission-section-label {
+  color: #858b95;
   font-size: 12px;
   line-height: 1.4;
 }
 
 h3 {
-  margin: 2px 0 0;
+  margin: 0;
   overflow-wrap: anywhere;
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 1.4;
 }
 
 .permission-description {
-  max-height: 120px;
+  max-height: 76px;
   margin: 0;
-  overflow-y: auto;
-  color: #646a73;
-  font-size: 14px;
-  line-height: 1.7;
+  overflow: auto;
+  color: #606773;
+  font-size: 13px;
+  line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.permission-input { min-width: 0; }
+.permission-input {
+  min-width: 0;
+}
+
 .permission-input pre {
-  max-height: 150px;
-  margin: 8px 0 0;
-  padding: 12px 14px;
+  max-height: 156px;
+  margin: 0;
+  padding: 11px 13px;
   overflow: auto;
-  border-radius: 8px;
-  background: #f7f7f8;
-  color: #1f2329;
-  font: 12px/1.65 Consolas, 'SFMono-Regular', monospace;
+  border-radius: 11px;
+  background: #f5f5f6;
+  color: #30343a;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -114,24 +235,79 @@ h3 {
 .permission-buttons {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 3px;
 }
 
 .permission-buttons button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 10px;
   width: 100%;
   min-height: 40px;
-  border-radius: 8px;
+  border-radius: 11px;
   font-size: 14px;
-  font-weight: 500;
+  font-weight: 400;
+  text-align: left;
 }
 
-.permission-allow { background: #18181b; color: #fff; }
-.permission-allow:hover { background: #303036; }
-.permission-deny { background: #f7f7f8; color: #646a73; }
-.permission-deny:hover { background: #efeff2; color: #1f2329; }
-.permission-buttons button:focus-visible { outline: 2px solid #646a73; outline-offset: 2px; }
+.permission-number {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  border-radius: 5px;
+  background: #e8e9eb;
+  color: #747a84;
+  font-size: 12px;
+}
 
-@media (max-width: 520px) {
-  .tool-permission { padding: 16px; }
+.permission-allow :deep(.icon) {
+  width: 15px;
+  height: 15px;
+  margin-left: auto;
+  color: #858b95;
+}
+
+.permission-allow {
+  background: #f0f1f3;
+  color: #252930;
+}
+
+.permission-allow:hover {
+  background: #e8e9ec;
+}
+
+.permission-deny {
+  background: transparent;
+  color: #606773;
+}
+
+.permission-deny:hover {
+  background: #ebeced;
+  color: #202329;
+}
+
+.permission-buttons button:focus-visible {
+  outline: 2px solid #777e88;
+  outline-offset: 2px;
+}
+
+@keyframes permission-appear {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (max-width: 600px) {
+  .tool-permission {
+    padding: 10px;
+  }
 }
 </style>
