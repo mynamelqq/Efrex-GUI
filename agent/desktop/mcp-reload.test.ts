@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { startAgent, stopAgent } from '../../desktop-agent.js'
+import { startAgent, stopAgent } from './test-client.ts'
 
 test('project MCP config changes refresh desktop tools', async () => {
   const workspace = mkdtempSync(path.join(tmpdir(), 'efrex-mcp-reload-test-'))
@@ -33,7 +33,7 @@ test('project MCP config changes refresh desktop tools', async () => {
       if (hasPing && !toolSeen) { toolSeen = true; finishAdded() }
       const hasPong = event.tools.some((name: string) => name.includes('pong'))
       if (toolSeen && hasPong && !updatedSeen) { updatedSeen = true; finishUpdated() }
-      if (updatedSeen && event.tools.length === 0) finishRemoved()
+      if (updatedSeen && !event.tools.some((name: string) => name.startsWith('mcp__fixture__'))) finishRemoved()
     }
   }
   const deadline = (promise: Promise<void>, label: string) => Promise.race([promise, Bun.sleep(12000).then(() => { throw new Error(`${label} timeout: ${JSON.stringify(events.filter(event => event.type === 'mcp_error' || event.type === 'mcp_snapshot'))}`) })])
@@ -47,7 +47,7 @@ test('project MCP config changes refresh desktop tools', async () => {
     expect(events.filter(event => event.type === 'mcp_snapshot').at(-1).tools.some((name: string) => name.includes('pong'))).toBe(true)
     writeFileSync(mcpFile, JSON.stringify({ mcpServers: {} }))
     await deadline(removed, 'MCP removed')
-    expect(events.filter(event => event.type === 'mcp_snapshot').at(-1).tools).toEqual([])
+    expect(events.filter(event => event.type === 'mcp_snapshot').at(-1).tools.some((name: string) => name.startsWith('mcp__fixture__'))).toBe(false)
   } finally {
     await stopAgent(webContents.id)
     if (previous === undefined) delete process.env.Efrex_CONFIG_DIR

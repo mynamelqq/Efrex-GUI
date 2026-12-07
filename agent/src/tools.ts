@@ -19,19 +19,19 @@ import { WebSearchTool } from './tools/WebSearchTool/WebSearchTool'
 import { WebScrapeTool } from './tools/WebScrapeTool/WebScrapeTool'
 export function getAllBaseTools():Tools{
     return [
-        BashTool,
+        // BashTool,
         // PowerShellTool,
         GlobTool,
         GrepTool,
-        // FileEditTool,
-        // FileReadTool,
-        // FileWriteTool,
-        WebSearchTool,WebScrapeTool,
+        FileEditTool,
+        FileReadTool,
+        FileWriteTool,
+        // WebSearchTool,WebScrapeTool,
 
       // AskUserQuestionTool,
-      ...(isTodoV2Enabled()
-      ? [TaskCreateTool, TaskGetTool, TaskUpdateTool, TaskListTool]
-      : []),
+      // ...(isTodoV2Enabled()
+      // ? [TaskCreateTool, TaskGetTool, TaskUpdateTool, TaskListTool]
+      // : []),
       
     ]//GlobTool,GrepTool,FileReadTool,FileEditTool,BashTool,,WebSearchTool,FileWriteTool
 }

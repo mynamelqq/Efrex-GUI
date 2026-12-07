@@ -19,7 +19,7 @@ import { registerCleanup } from './cleanupRegistry.js'
 import { cwd } from 'process'
 import { logForDebugging } from './debug.js'
 import { attachErrorLogSink, } from './log'
-import { dateToFilename } from './logPaths.js'
+import { dateToFilename } from '../../../logPaths.js'
 
 import { appendFileSync, mkdirSync } from 'fs'
 

@@ -1,6 +1,4 @@
-import { type FSWatcher, watch } from 'fs'
-import { useEffect, useRef, useSyncExternalStore } from 'react'
-import { useAppState, useSetAppState } from '../state/AppState.js'
+import { type FSWatcher, watch } from 'node:fs'
 import { createSignal } from '../utils/signal.js'
 import type { Task } from '../utils/tasks.js'
 import {
@@ -15,24 +13,47 @@ import {
 const HIDE_DELAY_MS = 5000
 const DEBOUNCE_MS = 50
 const FALLBACK_POLL_MS = 5000 // fs.watch 错过事件时的回退
+
+export type TaskV2Snapshot = {
+  id: string
+  subject: string
+  activeForm?: string
+  status: Task['status']
+  blockedBy: string[]
+}
+
+function byIdAsc(a: Task, b: Task): number {
+  const aId = Number(a.id)
+  const bId = Number(b.id)
+  return Number.isNaN(aId) || Number.isNaN(bId)
+    ? a.id.localeCompare(b.id)
+    : aId - bId
+}
+
+export function toTaskV2Snapshots(tasks: Task[] | undefined): TaskV2Snapshot[] {
+  if (!tasks?.length) return []
+  return [...tasks]
+    .sort(byIdAsc)
+    .map(task => ({
+      id: task.id,
+      subject: task.subject,
+      activeForm: task.activeForm,
+      status: task.status,
+      blockedBy: task.blockedBy,
+    }))
+}
+
 /**
- * TodoV2 任务列表的单例存储。拥有文件观察器、计时器和缓存的任务列表。多个钩子实例（REPL、Spinner、
- * PromptInputFooterLeftSide）订阅一个共享存储，而不是每个人在同一目录上设置自己的 fs.watch。 Spinner 每回合都会安装/卸载——每个钩子的观察者会导致持续的观察/取消观察搅动。
- *
- * 实现 useSyncExternalStore 合约：subscribe/getSnapshot。
+ * TodoV2 任务列表的单例存储。拥有文件观察器、计时器和缓存的任务列表。
+ * 当任务全部完成后，保留 HIDE_DELAY_MS 毫秒以便展示最终划掉状态，随后重置任务列表并隐藏。
  */
-class TasksV2Store {
+export class TasksV2Store {
   /** Stable array reference; replaced only on fetch. undefined until started. */
   #tasks: Task[] | undefined = undefined
-  /**
-   * Set when the hide timer has elapsed (all tasks completed for >5s), or
-   * when the task list is empty. Starts false so the first fetch runs the
-   * "all completed → schedule 5s hide" path (matches original behavior:
-   * resuming a session with completed tasks shows them briefly).
-   */
   #hidden = false
   #watcher: FSWatcher | null = null
   #watchedDir: string | null = null
+  #lastTaskListId: string | null = null
   #hideTimer: ReturnType<typeof setTimeout> | null = null
   #debounceTimer: ReturnType<typeof setTimeout> | null = null
   #pollTimer: ReturnType<typeof setTimeout> | null = null
@@ -41,26 +62,16 @@ class TasksV2Store {
   #subscriberCount = 0
   #started = false
 
-  /**
-   * useSyncExternalStore snapshot. Returns the same Task[] reference between
-   * updates (required for Object.is stability). Returns undefined when hidden.
-   */
   getSnapshot = (): Task[] | undefined => {
     return this.#hidden ? undefined : this.#tasks
   }
 
   subscribe = (fn: () => void): (() => void) => {
-    // Lazy init on first subscriber. useSyncExternalStore calls this
-    // post-commit, so I/O here is safe (no render-phase side effects).
-    // REPL.tsx keeps a subscription alive for the whole session, so
-    // Spinner mount/unmount churn never drives the count to zero.
     const unsubscribe = this.#changed.subscribe(fn)
     this.#subscriberCount++
     if (!this.#started) {
       this.#started = true
       this.#unsubscribeTasksUpdated = onTasksUpdated(this.#debouncedFetch)
-      // Fire-and-forget: subscribe is called post-commit (not in render),
-      // and the store notifies subscribers when the fetch resolves.
       void this.#fetch()
     }
     let unsubscribed = false
@@ -73,18 +84,23 @@ class TasksV2Store {
     }
   }
 
+  refresh = (): void => {
+    if (!this.#started) return
+    if (this.#debounceTimer) {
+      clearTimeout(this.#debounceTimer)
+      this.#debounceTimer = null
+    }
+    void this.#fetch()
+  }
+
   #notify(): void {
     this.#changed.emit()
   }
 
   /**
-   * Point the file watcher at the current tasks directory. Called on start
-   * and whenever #fetch detects the task list ID has changed (e.g. when
-   * TeamCreateTool sets leaderTeamName mid-session).
+   * 将文件观察器指向当前任务目录；当会话或团队切换导致 taskListId 变化时自动切换。
    */
   #rewatch(dir: string): void {
-    // Retry even on same dir if the previous watch attempt failed (dir
-    // didn't exist yet). Once the watcher is established, same-dir is a no-op.
     if (dir === this.#watchedDir && this.#watcher !== null) return
     this.#watcher?.close()
     this.#watcher = null
@@ -93,9 +109,7 @@ class TasksV2Store {
       this.#watcher = watch(dir, this.#debouncedFetch)
       this.#watcher.unref()
     } catch {
-      // Directory may not exist yet (ensureTasksDir is called by writers).
-      // Not critical — onTasksUpdated covers in-process updates and the
-      // poll timer covers cross-process updates.
+      // 任务目录在首次创建任务前可能尚不存在，依赖 onTasksUpdated 和兜底轮询。
     }
   }
 
@@ -107,8 +121,12 @@ class TasksV2Store {
 
   #fetch = async (): Promise<void> => {
     const taskListId = getTaskListId()
-    // Task list ID can change mid-session (TeamCreateTool sets
-    // leaderTeamName) — point the watcher at the current dir.
+    if (taskListId !== this.#lastTaskListId) {
+      this.#lastTaskListId = taskListId
+      this.#hidden = false
+      this.#clearHideTimer()
+    }
+
     this.#rewatch(getTasksDir(taskListId))
     const current = (await listTasks(taskListId)).filter(
       t => !t.metadata?._internal,
@@ -118,11 +136,10 @@ class TasksV2Store {
     const hasIncomplete = current.some(t => t.status !== 'completed')
 
     if (hasIncomplete || current.length === 0) {
-      // Has unresolved tasks (open/in_progress) or empty — reset hide state
       this.#hidden = current.length === 0
       this.#clearHideTimer()
     } else if (this.#hideTimer === null && !this.#hidden) {
-      // All tasks just became completed — schedule clear
+      // 所有任务都已完成，延迟清空并隐藏
       this.#hideTimer = setTimeout(
         this.#onHideTimerFired.bind(this, taskListId),
         HIDE_DELAY_MS,
@@ -132,10 +149,6 @@ class TasksV2Store {
 
     this.#notify()
 
-    // Schedule fallback poll only when there are incomplete tasks that
-    // need monitoring. When all tasks are completed (or there are none),
-    // the fs.watch watcher and onTasksUpdated callback are sufficient to
-    // detect new activity — no need to keep polling and re-rendering.
     if (this.#pollTimer) {
       clearTimeout(this.#pollTimer)
       this.#pollTimer = null
@@ -148,15 +161,12 @@ class TasksV2Store {
 
   #onHideTimerFired(scheduledForTaskListId: string): void {
     this.#hideTimer = null
-    // Bail if the task list ID changed since scheduling (team created/deleted
-    // during the 5s window) — don't reset the wrong list.
     const currentId = getTaskListId()
     if (currentId !== scheduledForTaskListId) return
-    // Verify all tasks are still completed before clearing
     void listTasks(currentId).then(async tasksToCheck => {
+      const visible = tasksToCheck.filter(t => !t.metadata?._internal)
       const allStillCompleted =
-        tasksToCheck.length > 0 &&
-        tasksToCheck.every(t => t.status === 'completed')
+        visible.length > 0 && visible.every(t => t.status === 'completed')
       if (allStillCompleted) {
         await resetTaskList(currentId)
         this.#tasks = []
@@ -173,11 +183,6 @@ class TasksV2Store {
     }
   }
 
-  /**
-   * Tear down the watcher, timers, and in-process subscription. Called when
-   * the last subscriber unsubscribes. Preserves #tasks/#hidden cache so a
-   * subsequent re-subscribe renders the last known state immediately.
-   */
   #stop(): void {
     this.#watcher?.close()
     this.#watcher = null
@@ -192,57 +197,31 @@ class TasksV2Store {
     this.#started = false
   }
 }
+
 let _store: TasksV2Store | null = null
-function getStore(): TasksV2Store {
+export function getTasksV2Store(): TasksV2Store {
   return (_store ??= new TasksV2Store())
 }
 
-// Stable no-ops for the disabled path so useSyncExternalStore doesn't
-// churn its subscription on every render.
-const NOOP = (): void => {}
-const NOOP_SUBSCRIBE = (): (() => void) => NOOP
-const NOOP_SNAPSHOT = (): undefined => undefined
-
 /**
- * Hook to get the current task list for the persistent UI display.
- * Returns tasks when TodoV2 is enabled, otherwise returns undefined.
- * All hook instances share a single file watcher via TasksV2Store.
- * Hides the list after 5 seconds if there are no open tasks.
+ * 订阅 TodoV2 任务列表变化，返回取消订阅函数；仅在快照变化时回调。
  */
-export function useTasksV2(): Task[] | undefined {
-
-  const enabled = isTodoV2Enabled() 
-
-  const store = enabled ? getStore() : null
-
-  return useSyncExternalStore(
-    store ? store.subscribe : NOOP_SUBSCRIBE,
-    store ? store.getSnapshot : NOOP_SNAPSHOT,
-  )
+export function subscribeTasksV2(
+  onChange: (tasks: TaskV2Snapshot[]) => void,
+): () => void {
+  if (!isTodoV2Enabled()) return () => {}
+  const store = getTasksV2Store()
+  let lastSerialized = ''
+  return store.subscribe(() => {
+    const next = toTaskV2Snapshots(store.getSnapshot())
+    const serialized = JSON.stringify(next)
+    if (serialized === lastSerialized) return
+    lastSerialized = serialized
+    onChange(next)
+  })
 }
 
-/**
- * Same as useTasksV2, plus collapses the expanded task view when the list
- * becomes hidden. Call this from exactly one always-mounted component (REPL)
- * so the collapse effect runs once instead of N× per consumer.
- */
-export function useTasksV2WithCollapseEffect(): Task[] | undefined {
-  const tasks = useTasksV2()
-  const setAppState = useSetAppState()
-  // `undefined` is also the initial external-store snapshot before its first
-  // disk read. Do not let that initial loading state undo TaskCreate's
-  // auto-expand; collapse only after this session has displayed a snapshot.
-  const hasSeenSnapshot = useRef(false)
-  if (tasks !== undefined) hasSeenSnapshot.current = true
-
-  const hidden = tasks === undefined
-  useEffect(() => {
-    if (!hidden || !hasSeenSnapshot.current) return
-    setAppState(prev => {
-      if (prev.expandedView !== 'tasks') return prev
-      return { ...prev, expandedView: 'none' as const }
-    })
-  }, [hidden, setAppState])
-
-  return tasks
+export function refreshTasksV2(): void {
+  if (!isTodoV2Enabled()) return
+  getTasksV2Store().refresh()
 }

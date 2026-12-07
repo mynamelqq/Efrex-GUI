@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { sendAgent, commandAgent, stopAgent } from '../../desktop-agent.js'
+import { sendAgent, commandAgent, stopAgent } from './test-client.ts'
 
 test('desktop tool permission can deny a CLI tool call', async () => {
   const configDir = mkdtempSync(path.join(tmpdir(), 'efrex-permission-test-'))
@@ -39,7 +39,7 @@ test('desktop tool permission can deny a CLI tool call', async () => {
     expect(events.some(event => event.type === 'permission_request' && event.tool === 'powershell')).toBe(true)
     expect(requests).toBeGreaterThan(1)
   } finally {
-    stopAgent(webContents.id)
+    await stopAgent(webContents.id)
     server.stop()
     if (previous === undefined) delete process.env.Efrex_CONFIG_DIR
     else process.env.Efrex_CONFIG_DIR = previous

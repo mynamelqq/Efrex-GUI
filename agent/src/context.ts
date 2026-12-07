@@ -39,7 +39,7 @@ export const getUserContext = memoize(
     // setCachedEfrexMdContent(EfrexMd || null)
     return {
       // ...(EfrexMd && { EfrexMd }),
-      // currentDate: `Today's date is ${getLocalISODate()}.`,
+      currentDate: `Today's date is ${getLocalISODate()}.`,
     }
   },
 )
@@ -85,7 +85,7 @@ export const getSystemContext = memoize(
   },
 )
 export const getGitStatus = memoize(async (): Promise<string | null> => {
-  return "";
+ 
   const startTime = Date.now()
   const isGitStart = Date.now()
   const isGit = await getIsGit()//该目录有没有git 没有的话直接退出 

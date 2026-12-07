@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { commandAgent, sendAgent, startAgent, stopAgent } from '../../desktop-agent.js'
+import { commandAgent, sendAgent, startAgent, stopAgent } from './test-client.ts'
 
 test('desktop saves CLI user settings and uses them for the next request', async () => {
   const configDir = mkdtempSync(path.join(tmpdir(), 'efrex-settings-save-test-'))

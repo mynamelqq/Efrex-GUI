@@ -1,5 +1,8 @@
 <template>
   <div class="agent-run">
+    <Transition name="task-checklist-fade">
+      <TaskListV2 v-if="tasks.length" :tasks="tasks" />
+    </Transition>
     <button
       type="button"
       class="agent-run-toggle"
@@ -7,7 +10,7 @@
       :aria-expanded="!!message.thinkingExpanded"
       @click="message.thinkingExpanded = !message.thinkingExpanded"
     >
-      <span class="run-label">{{ message.status === 'running' ? '思考中' : '执行过程' }}</span>
+      <span class="run-label">{{ runLabel }}</span>
       <Icon name="chevron-right" class="run-chevron" :class="{ expanded: message.thinkingExpanded }" />
     </button>
     <div class="accordion-panel" :class="{ 'is-open': message.thinkingExpanded }" :aria-hidden="!message.thinkingExpanded">
@@ -45,9 +48,29 @@
 import { computed, ref } from 'vue'
 import Icon from './Icon.vue'
 import MarkdownMessage from './MarkdownMessage.vue'
+import TaskListV2 from '../../agent/src/components/TaskListV2.vue'
 import ToolActivityGroup from './ToolActivityGroup.vue'
 
-const props = defineProps({ message: { type: Object, required: true } })
+const props = defineProps({
+  message: { type: Object, required: true },
+  tasks: { type: Array, default: () => [] }
+})
+const activeTaskForm = computed(() => props.tasks.find(task => task.status === 'in_progress')?.activeForm || '')
+const formatDuration = ms => {
+  const totalSeconds = Math.max(1, Math.round(ms / 1000))
+  if (totalSeconds < 60) return `用时 ${totalSeconds}s`
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  return seconds ? `用时 ${minutes}m ${seconds}s` : `用时 ${minutes}m`
+}
+const runLabel = computed(() => {
+  if (props.message.status === 'running') return activeTaskForm.value || '思考中'
+  const { runStartedAt, runEndedAt } = props.message
+  if (runStartedAt != null && runEndedAt != null && runEndedAt >= runStartedAt) {
+    return formatDuration(runEndedAt - runStartedAt)
+  }
+  return '执行过程'
+})
 const expandedReasoning = ref(new Set())
 const toggleReasoning = index => {
   const next = new Set(expandedReasoning.value)

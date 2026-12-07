@@ -4,6 +4,16 @@
 
 This repository is an Electron desktop UI built with Vue 3 and Vite. The Electron entry point is `index.js`; `preload.cjs` exposes the secure bridge used by the renderer. Vue application code lives in `src/`, with the root composition in `src/App.vue` and reusable dashboard pieces in `src/components/` (for example, `Sidebar.vue` and `TerminalPanel.vue`). Global styling is in `styles.css`, while `index.html` is the Vite page shell. Generated output belongs in `dist/` and should not be committed.
 
+## Importing Agent Code
+
+`agent/src/` contains the migrated Agent implementation. Keep shared utilities, services, settings, and skills there instead of moving them wholesale into the root `src/`, which is the Vue renderer bundle.
+
+- From `agent/desktop/worker.ts` or other Agent TypeScript files, import the needed module directly from `agent/src/`. The worker runs in a separate process for model requests, tools, and session state.
+- From the Electron main process (`index.js` or `desktop/session-manager.js`), add a named export to `agent/desktop/host-api.ts`, then import that name from `./dist/agent-host.mjs`. Do not import `agent/src/*.ts` directly in the main process or start a worker solely to call a utility function. `npm run agent:host` builds the host module; `npm run build` includes this step.
+- From Vue files in the root `src/`, use the APIs exposed through `preload.cjs` and IPC for filesystem, settings, sessions, and Agent operations. Do not import Node or Agent runtime modules into the renderer.
+
+Only export Node/Electron-compatible modules from `host-api.ts`. Check their transitive imports for `bun:*`, Ink/React terminal UI, native `.node` dependencies, and import-time side effects such as `process.chdir()`. See `agent/desktop/HOST_API.md` for the current boundary. The host bundle is built ahead of time, so importing it does not start a new process for each function call.
+
 ## Build, Test, and Development Commands
 
 Run these commands from the repository root:
@@ -34,6 +44,8 @@ No test framework or coverage threshold is configured. For changes, run `npm run
 输出 CSS 时请遵守：
 1. 每个选择器单独成行，规则块用 { } 换行展开
 2. 每条声明单独一行，以分号结尾
+适当可以添加一些通俗易懂的注释
 遵循极简主义设计原则，严格控制界面文字数量。仅保留实现功能、交互操作和必要信息展示所需的文字。
 图标采用了典型的 “现代极简圆角线性（Rounded Minimalist Outline）” 风格
-这个项目由终端react-ink项目迁移而来F:/ChatUI-Cli,可以参考对应的组件已经复制到../agent/src/components,但是区别于终端组件，GUI组件要有更好的图形质感
+这个项目由终端react-ink项目迁移而来F:/ChatUI-Cli,可以参考对应的组件已经复制到../agent/src/components,但是区别于终端组件，GUI组件要有更好的图形质感，如果依据原项目有需要改动，尽量从本地/agent/src原项目的镜像目录改动替换原来的tsx,避免职责不清,agent runtime在/agent
+原项目的架构也要学习下，不把所有职责分到一个文件

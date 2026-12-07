@@ -1,5 +1,5 @@
 <template>
-  <div class="shell">
+  <div class="shell" :data-session-ready="store.initialized.value">
     <WindowBar
       :sidebar-open="sidebarOpen"
       :busy="busy"
@@ -23,11 +23,16 @@
         @new-chat="newChat"
         @select-workspace="pickWorkspace"
         @open-settings="openSettings"
+        @new-project-task="switchWorkspace"
+        @open-project-settings="openProjectSettings"
       />
       <main class="main">
         <div class="content">
           <template v-if="!messages.length && !sessionLoading">
             <HeroSection
+              :key="selectedKey"
+              :session-target="current"
+              v-model:attachments="chatAttachments"
               v-model="homeDraft"
               :model="model"
               :workspace="currentWorkspace"
@@ -38,6 +43,7 @@
               @select-workspace="pickWorkspace"
               @clear-workspace="clearWorkspace"
               @open-settings="openSettings"
+              @preview-images="openLightbox"
             />
             <div v-if="error" class="chat-error home-error">{{ error }}</div>
           </template>
@@ -54,7 +60,6 @@
                   class="chat-header-btn"
                   data-tooltip="新任务"
                   aria-label="新任务"
-                  :disabled="busy"
                   @click="newChat"
                 >
                   <Icon name="more" />
@@ -74,7 +79,7 @@
                   class="chat-header-btn"
                   data-tooltip="模型连接"
                   aria-label="模型连接"
-                  :disabled="busy || sessionLoading"
+                  :disabled="sessionLoading"
                   @click="openSettings"
                 >
                   <Icon name="sliders" />
@@ -103,8 +108,9 @@
                 <article v-for="(message, index) in messages" :key="index" class="chat-message" :class="message.role">
                   <template v-if="message.role === 'assistant'">
                     <AgentRun
-                      v-if="message.status === 'running' || message.steps?.length || message.currentStep?.tools?.length || message.currentStep?.reasoning"
+                      v-if="message.status === 'running' || message.steps?.length || message.currentStep?.tools?.length || message.currentStep?.reasoning || (index === lastAssistantIndex && tasks.length)"
                       :message="message"
+                      :tasks="index === lastAssistantIndex ? tasks : []"
                     />
                     <div v-if="message.attachmentLoading" class="attachment-loading">
                       正在读取附件<span class="loading-dots">···</span>
@@ -128,12 +134,27 @@
                       </button>
                     </div>
                   </template>
-                  <div v-else class="chat-text">{{ message.content }}</div>
+                  <template v-else>
+                    <div v-if="message.images?.length" class="chat-user-images">
+                      <button
+                        v-for="(image, imageIndex) in message.images"
+                        :key="`${index}-img-${imageIndex}`"
+                        type="button"
+                        class="chat-user-image"
+                        :title="image.name || '查看图片'"
+                        :aria-label="`查看图片 ${image.name || ''}`"
+                        @click="openLightbox({ images: message.images, index: imageIndex })"
+                      >
+                        <img :src="image.dataUrl" :alt="image.name || '已发送图片'" />
+                      </button>
+                    </div>
+                    <div v-if="message.content" class="chat-text">{{ message.content }}</div>
+                  </template>
                 </article>
               </div>
             </div>
 
-            <div class="chat-footer">
+            <div ref="chatFooterRef" class="chat-footer">
               <button
                 v-if="!autoScrollToBottom && messages.length && !sessionLoading"
                 type="button"
@@ -145,6 +166,7 @@
               </button>
               <div class="chat-column">
                 <div v-if="error" class="chat-error">{{ error }}</div>
+                <div v-if="current.status === 'queued' || current.status === 'starting'" class="session-status" role="status">{{ current.status === 'queued' ? '等待运行' : '正在启动' }}</div>
                 <div class="composer-stack">
                 <section v-if="question" class="question-card" role="dialog" aria-label="回答问题">
                   <div v-for="item in question.questions" :key="item.question" class="question-item">
@@ -180,75 +202,21 @@
                   </div>
                 </section>
                   <ToolPermissionCard v-if="permission" :permission="permission" @decide="decide" />
-                  <div class="chat-compose">
-                  <div v-if="chatAttachments.length" class="attachment-list">
-                    <div v-for="filePath in chatAttachments" :key="filePath" class="attachment-chip">
-                      <Icon name="file" />
-                      <span :title="filePath">{{ filePath.split(/[\\/]/).pop() }}</span>
-                      <button
-                        type="button"
-                        aria-label="移除附件"
-                        @click="chatAttachments = chatAttachments.filter(item => item !== filePath)"
-                      >
-                        <Icon name="close" />
-                      </button>
-                    </div>
-                  </div>
-                  <textarea
+                  <ChatComposer
+                    :key="selectedKey"
+                    :session-target="current"
                     v-model="draft"
-                    rows="2"
-                    aria-label="输入后续指令"
-                    placeholder="输入后续指令，Ctrl+Enter 运行"
-                    @keydown.ctrl.enter.prevent="sendDraft"
-                  ></textarea>
-                  <div class="chat-compose-toolbar">
-                    <div class="chat-compose-tools">
-                      <button
-                        class="square-button"
-                        type="button"
-                        :disabled="busy || sessionLoading"
-                        aria-label="添加文件"
-                        title="添加文件"
-                        @click="pickChatFiles"
-                      >
-                        <Icon name="plus" />
-                      </button>
-                      <button
-                        class="workspace-button"
-                        type="button"
-                        :disabled="busy || sessionLoading"
-                        :title="currentWorkspace"
-                        @click="pickWorkspace"
-                      >
-                        <Icon name="folder" />
-                        <span>{{ currentWorkspace ? currentWorkspace.split(/[\\/]/).pop() : '选择项目' }}</span>
-                      </button>
-                    </div>
-                    <div class="chat-compose-actions">
-                      <button
-                        v-if="model"
-                        type="button"
-                        class="chat-model"
-                        :title="model"
-                        :disabled="busy || sessionLoading"
-                        @click="openSettings"
-                      >
-                        {{ model }}
-                      </button>
-                      <button v-if="busy" class="stop-button" type="button" @click="cancel">停止</button>
-                      <button
-                        v-else
-                        class="send-button"
-                        type="button"
-                        aria-label="运行"
-                        :disabled="sessionLoading || !draft.trim()"
-                        @click="sendDraft"
-                      >
-                        <Icon name="arrow-up" />
-                      </button>
-                    </div>
-                  </div>
-                  </div>
+                    v-model:attachments="chatAttachments"
+                    :model="model"
+                    :permission-mode="permissionMode"
+                    :busy="busy"
+                    :session-loading="sessionLoading"
+                    @send="sendFromChat"
+                    @cancel="cancel"
+                    @change-permission-mode="setPermissionMode"
+                    @open-settings="openSettings"
+                    @preview-images="openLightbox"
+                  />
                 </div>
               </div>
             </div>
@@ -279,6 +247,7 @@
         <div v-if="infoModal === 'shortcuts'" class="info-list">
           <div><span>运行任务</span><kbd>Ctrl+Enter</kbd></div>
           <div><span>新任务</span><kbd>Ctrl+N</kbd></div>
+          <div><span>切换权限模式</span><kbd>Shift+Tab</kbd></div>
           <div><span>关闭弹窗或菜单</span><kbd>Esc</kbd></div>
         </div>
         <div v-else class="info-about">
@@ -286,6 +255,11 @@
         </div>
       </section>
     </div>
+    <ImageLightbox
+      :images="lightboxImages"
+      v-model:index="lightboxIndex"
+      @close="closeLightbox"
+    />
   </div>
 </template>
 
@@ -297,21 +271,27 @@ import SettingsPanel from './components/SettingsPanel.vue'
 import ToolPermissionCard from './components/ToolPermissionCard.vue'
 import MarkdownMessage from './components/MarkdownMessage.vue'
 import AgentRun from './components/AgentRun.vue'
+import ChatComposer from './components/ChatComposer.vue'
+import ImageLightbox from './components/ImageLightbox.vue'
 import Icon from './components/Icon.vue'
-import { computed, nextTick, onMounted, onBeforeUnmount, ref } from 'vue'
-import { applyAgentEvent, createAssistant, finishAssistant, restoreConversation } from './conversation.js'
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { createSessionState } from './session-state.js'
+import { useSessionStore } from './composables/useSessionStore.js'
 
 const sidebarOpen = ref(true)
 const infoModal = ref(null)
 const navHistory = ref([{ type: 'home' }])
 const navIndex = ref(0)
-const messages = ref([])
-const busy = ref(false)
-const sessionLoading = ref(false)
-const loadingSessionTitle = ref('')
-const error = ref('')
-const model = ref('')
-const WORKSPACES_STORAGE_KEY = 'efrex:remembered-workspaces'
+const store = useSessionStore(window.agent)
+const { busy, sessionLoading, selectedKey, current } = store
+const messages = store.slot('messages')
+const tasks = store.slot('tasks')
+const loadingSessionTitle = store.slot('title')
+const error = store.slot('error')
+const model = store.slot('model')
+const PERMISSION_MODE_CYCLE = ['default', 'plan', 'acceptEdits', 'bypassPermissions']
+const permissionMode = store.slot('permissionMode')
+const   WORKSPACES_STORAGE_KEY = 'efrex:remembered-workspaces'
 const LAST_WORKSPACE_STORAGE_KEY = 'efrex:last-workspace'
 
 const readStoredWorkspaces = () => {
@@ -332,9 +312,9 @@ const readLastWorkspace = () => {
   }
 }
 
-const currentWorkspace = ref('')
+const currentWorkspace = store.slot('workspace')
 const rememberedWorkspaces = ref(readStoredWorkspaces())
-const sessions = ref([])
+const sessions = store.sessions
 const historySessions = ref([])
 
 const rememberWorkspace = workspace => {
@@ -363,43 +343,65 @@ const knownProjects = computed(() => {
   for (const session of historySessions.value) add(session?.workspace)
   return list
 })
-const activeSessionId = ref(null)
-const draft = ref('')
-const homeDraft = ref('')
-const chatAttachments = ref([])
-const permissionQueue = ref([])
+const activeSessionId = computed(() => current.value.id)
+const draft = store.slot('draft')
+const homeDraft = draft
+const chatAttachments = store.slot('attachments')
+const permissionQueue = store.slot('permissionQueue')
 const permission = computed(() => permissionQueue.value[0] || null)
-let decidingPermission = false
-const question = ref(null)
-const answerValues = ref({})
+const decidingPermissions = new Set()
+const question = store.slot('question')
+const answerValues = store.slot('answerValues')
 const settingsOpen = ref(false)
 const settingsSnapshot = ref(null)
 const settingsSaving = ref(false)
 const settingsError = ref('')
 const chatMessagesRef = ref(null)
+const chatFooterRef = ref(null)
 const autoScrollToBottom = ref(true)
 const copiedMessage = ref(null)
 const copiedConversation = ref(false)
+const lightboxImages = ref([])
+const lightboxIndex = ref(0)
 
-const conversationTitle = computed(
-  () => messages.value.find(item => item.role === 'user')?.content?.split('\n')[0]?.slice(0, 80) || loadingSessionTitle.value || '任务'
-)
-
-const ensureAssistant = () => {
-  if (messages.value.at(-1)?.role !== 'assistant') messages.value.push(createAssistant())
-  return messages.value.at(-1)
+const openLightbox = payload => {
+  const images = Array.isArray(payload?.images) ? payload.images.filter(item => item?.dataUrl) : []
+  if (!images.length) return
+  lightboxImages.value = images
+  lightboxIndex.value = Number.isInteger(payload?.index) ? payload.index : 0
 }
 
+const closeLightbox = () => {
+  lightboxImages.value = []
+  lightboxIndex.value = 0
+}
+
+const conversationTitle = computed(() => {
+  const firstUser = messages.value.find(item => item.role === 'user')
+  const titleText = firstUser?.content?.split('\n')[0]?.slice(0, 80)
+  if (titleText) return titleText
+  if (firstUser?.images?.length) return '图片分析'
+  return loadingSessionTitle.value || '任务'
+})
+
+const lastAssistantIndex = computed(() => {
+  for (let i = messages.value.length - 1; i >= 0; i -= 1) {
+    if (messages.value[i]?.role === 'assistant') return i
+  }
+  return -1
+})
+
 let unsubscribe
-let resumeRequestId = 0
-let workspaceRequestId = 0
-let restoringWorkspace = null
-let pendingResume = null
-let pendingClear = false
+let unsubscribeFocus
+let unsubscribeFlush
+let footerObserver
 
 const refreshHistory = async () => {
   try {
     historySessions.value = await window.agent?.history() || []
+    for (const metadata of historySessions.value) {
+      if (metadata.sessionKey && !store.entries.has(metadata.sessionKey)) store.install(createSessionState({ ...metadata, persisted: true }))
+    }
   } catch (cause) {
     error.value = cause.message
   }
@@ -409,6 +411,8 @@ const handleMessagesScroll = () => {
   const element = chatMessagesRef.value
   if (!element) return
   autoScrollToBottom.value = element.scrollHeight - element.scrollTop - element.clientHeight <= 80
+  current.value.scrollTop = element.scrollTop
+  current.value.autoScroll = autoScrollToBottom.value
 }
 
 const scrollToBottom = (force = false) => nextTick(() => {
@@ -443,7 +447,32 @@ const copyMessage = async message => {
   }
 }
 
+const setPermissionMode = mode => {
+  if (!PERMISSION_MODE_CYCLE.includes(mode) || mode === permissionMode.value) return
+  permissionMode.value = mode
+  if (current.value.id) void window.agent?.setPermissionMode({ sessionKey: selectedKey.value, mode }).catch(cause => { error.value = cause.message })
+}
+
+const cyclePermissionMode = () => {
+  const index = PERMISSION_MODE_CYCLE.indexOf(permissionMode.value)
+  const nextMode = PERMISSION_MODE_CYCLE[(index + 1) % PERMISSION_MODE_CYCLE.length]
+  setPermissionMode(nextMode)
+}
+
 const handleGlobalKeydown = event => {
+  if (
+    event.shiftKey
+    && event.key === 'Tab'
+    && !settingsOpen.value
+    && !infoModal.value
+    && !lightboxImages.value.length
+    && messages.value.length
+    && !sessionLoading.value
+  ) {
+    event.preventDefault()
+    cyclePermissionMode()
+    return
+  }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') {
     event.preventDefault()
     void newChat()
@@ -452,251 +481,150 @@ const handleGlobalKeydown = event => {
   }
 }
 
-onMounted(() => {
+onMounted(async () => {
   window.addEventListener('keydown', handleGlobalKeydown)
-  void refreshHistory().then(() => {
-    const lastWorkspace = readLastWorkspace()
-    if (lastWorkspace && !currentWorkspace.value) void switchWorkspace(lastWorkspace, { silent: true })
-  })
   unsubscribe = window.agent?.onEvent(payload => {
-    const { type, message, model: nextModel } = payload
-    if (type === 'ready' || type === 'settings') {
-      model.value = nextModel || ''
-      if (type === 'ready' && payload.workspace) {
-        currentWorkspace.value = payload.workspace
-        rememberWorkspace(payload.workspace)
-      }
-      if (payload.errors?.length) error.value = `配置文件存在 ${payload.errors.length} 个错误，请先修复。`
-      else if (error.value.startsWith('配置文件存在')) error.value = ''
+    if (payload.sessionKey) {
+      store.onEvent(payload)
+      if (payload.sessionKey === selectedKey.value) scrollToBottom()
+      if (payload.event.type === 'done') void refreshHistory()
+      return
     }
-    if (type === 'event' || ['reasoning', 'text', 'step_start', 'tool_call', 'tool_result', 'attachment_loading', 'attachment_loaded'].includes(type)) {
-      applyAgentEvent(ensureAssistant(), payload)
-      scrollToBottom()
+    if (payload.workspace !== currentWorkspace.value) return
+    if (payload.type === 'settings_snapshot') {
+      settingsSnapshot.value = payload
+      model.value = payload.model || ''
     }
-    if (type === 'error') {
-      if (restoringWorkspace) {
-        restoringWorkspace = null
-        if (pendingResume) {
-          const next = pendingResume
-          pendingResume = null
-          if (next.requestId === resumeRequestId) void startResumeRequest(next.session, next.requestId)
-          return
-        }
-        if (pendingClear) {
-          pendingClear = false
-          void window.agent?.clear()
-          return
-        }
-      }
-      error.value = message
-      busy.value = false
-      if (sessionLoading.value) {
-        sessionLoading.value = false
-        activeSessionId.value = null
-        loadingSessionTitle.value = ''
-      }
-      permissionQueue.value = []
-      question.value = null
-      if (messages.value.at(-1)?.role === 'assistant') finishAssistant(messages.value.at(-1), 'error')
-      scrollToBottom()
-    }
-    if (type === 'permission_request' && !permissionQueue.value.some(item => item.id === payload.id)) {
-      permissionQueue.value.push(payload)
-    }
-    if (type === 'question_request') {
-      question.value = payload
-      answerValues.value = {}
-    }
-    if (type === 'resumed') {
-      restoringWorkspace = null
-      if (pendingResume) {
-        const next = pendingResume
-        pendingResume = null
-        if (next.requestId === resumeRequestId) void startResumeRequest(next.session, next.requestId)
-        return
-      }
-      if (pendingClear) {
-        pendingClear = false
-        void window.agent?.clear()
-        return
-      }
-      if (!sessionLoading.value && !busy.value) return
-      messages.value = restoreConversation(payload.messages)
-      sessionLoading.value = false
-      busy.value = false
-      autoScrollToBottom.value = true
-      scrollToBottom(true)
-    }
-    if (type === 'settings_snapshot') settingsSnapshot.value = payload
-    if (type === 'settings_saved') {
+    if (payload.type === 'settings') model.value = payload.model || ''
+    if (payload.type === 'settings_saved') {
       settingsSaving.value = false
       settingsOpen.value = false
       settingsError.value = ''
     }
-    if (type === 'settings_error') {
+    if (payload.type === 'settings_error') {
       settingsSaving.value = false
-      settingsError.value = message
+      settingsError.value = payload.message
     }
-    if (type === 'cleared') messages.value = []
-    if (type === 'sessions') sessions.value = payload.sessions
-    if (type === 'session_active' && payload.id) {
-      activeSessionId.value = payload.id
-      if (!sessions.value.some(session => session.id === payload.id)) {
-        sessions.value = [{ id: payload.id, title: conversationTitle.value, date: new Date().toISOString() }, ...sessions.value]
-      }
-    }
-    if (type === 'cancelled') {
-      busy.value = false
-      permissionQueue.value = []
-      question.value = null
-      if (messages.value.at(-1)?.role === 'assistant') finishAssistant(messages.value.at(-1), 'cancelled')
-      scrollToBottom()
-    }
-    if (type === 'done' || type === 'exit') {
-      if (type === 'exit') {
-        restoringWorkspace = null
-        pendingResume = null
-        pendingClear = false
-        if (sessionLoading.value) {
-          sessionLoading.value = false
-          activeSessionId.value = null
-          loadingSessionTitle.value = ''
-        }
-      }
-      busy.value = false
-      permissionQueue.value = []
-      question.value = null
-      if (messages.value.at(-1)?.role === 'assistant' && messages.value.at(-1).status === 'running') {
-        finishAssistant(messages.value.at(-1), type === 'exit' ? 'error' : 'done', Date.now(), payload.usage)
-      }
-      scrollToBottom()
-      if (type === 'done') {
-        void refreshHistory()
-      }
-    }
-    if (type === 'exit' && payload.code !== 0) error.value = `智能体进程已退出 (${payload.code})`
   })
+  const focusSession = async key => {
+    const session = store.entries.get(key)
+    if (session) await resumeSession(session)
+    await window.agent.focusAck()
+  }
+  unsubscribeFocus = window.agent?.onFocus(key => { void focusSession(key) })
+  unsubscribeFlush = window.agent?.onFlushDrafts(() => store.flushDrafts())
+  await refreshHistory()
+  try {
+    const focus = await store.initialize()
+    if (focus) await focusSession(focus)
+    else if (selectedKey.value === 'home') {
+      const lastWorkspace = readLastWorkspace()
+      const existing = [...store.entries.values()].find(session => session.workspace.toLowerCase() === lastWorkspace.toLowerCase() && (session.draft || session.attachments.length))
+      if (existing) await resumeSession(existing)
+      else if (lastWorkspace && !currentWorkspace.value) await switchWorkspace(lastWorkspace, { silent: true })
+    }
+  } catch (cause) { error.value = cause.message }
+})
+
+watch(selectedKey, async () => {
+  closeLightbox()
+  autoScrollToBottom.value = current.value.autoScroll
+  await nextTick()
+  if (chatMessagesRef.value) chatMessagesRef.value.scrollTop = current.value.autoScroll ? chatMessagesRef.value.scrollHeight : current.value.scrollTop
+})
+
+watch(chatFooterRef, el => {
+  footerObserver?.disconnect()
+  footerObserver = null
+  if (!el || typeof ResizeObserver === 'undefined') return
+  footerObserver = new ResizeObserver(() => {
+    if (autoScrollToBottom.value && chatMessagesRef.value) {
+      chatMessagesRef.value.scrollTop = chatMessagesRef.value.scrollHeight
+    }
+  })
+  footerObserver.observe(el)
 })
 
 onBeforeUnmount(() => {
+  footerObserver?.disconnect()
   window.removeEventListener('keydown', handleGlobalKeydown)
   unsubscribe?.()
+  unsubscribeFocus?.()
+  unsubscribeFlush?.()
+  void store.flushDrafts()
 })
 
 const send = async input => {
+  let target = current.value
   if (busy.value || sessionLoading.value || !window.agent) return false
-  const attachments = Array.from(input.attachments || [], path => String(path))
-  error.value = ''
-  loadingSessionTitle.value = ''
-  if (!currentWorkspace.value) {
-    const workspace = await pickWorkspace()
+  if (!input.text?.trim() && !input.attachments?.length && !input.images?.length) return false
+  if (!target.workspace) {
+    const [workspace] = await window.fileDialog.pickFolder()
     if (!workspace) return false
+    const previous = target
+    target = await store.create(workspace)
+    target.draft = previous.draft
+    target.attachments = previous.attachments
+    previous.draft = ''
+    previous.attachments = []
+    rememberWorkspace(target.workspace)
   }
-  messages.value.push({ role: 'user', content: input.text, attachments: input.attachments || [] }, createAssistant())
-  activeSessionId.value = null
-  busy.value = true
-  autoScrollToBottom.value = true
-  scrollToBottom(true)
-  try {
-    await window.agent.send({ text: input.text, attachments, workspace: currentWorkspace.value })
-    homeDraft.value = ''
-    return true
-  } catch (cause) {
-    error.value = cause.message
-    busy.value = false
-    messages.value.splice(-2)
-    draft.value = input.text
-    homeDraft.value = input.text
-    chatAttachments.value = input.attachments || []
-    return false
+  const result = await store.send(target, input)
+  if (result && selectedKey.value === target.sessionKey) {
+    autoScrollToBottom.value = true
+    scrollToBottom(true)
   }
+  return result
 }
 
 const switchWorkspace = async (workspace, { silent = false } = {}) => {
-  if (busy.value || !workspace || workspace === currentWorkspace.value) return
-  const requestId = ++workspaceRequestId
-  resumeRequestId += 1
-  pendingResume = null
-  pendingClear = false
-  restoringWorkspace = null
-  sessionLoading.value = false
-  loadingSessionTitle.value = ''
-  error.value = ''
-  sessions.value = []
-  currentWorkspace.value = workspace
-  rememberWorkspace(workspace)
-  activeSessionId.value = null
-  messages.value = []
-  chatAttachments.value = []
-  void window.agent?.start({ workspace }).catch(cause => {
-    if (requestId !== workspaceRequestId) return
-    if (!silent) error.value = cause.message
-  })
+  if (!workspace) return
+  try {
+    await store.create(workspace)
+    rememberWorkspace(currentWorkspace.value)
+    pushNav({ type: 'session', ...current.value })
+    void window.agent.readSettings({ workspace: currentWorkspace.value })
+  } catch (cause) { if (!silent) error.value = cause.message }
 }
 
 const clearWorkspace = () => {
-  if (busy.value || !currentWorkspace.value) return
-  currentWorkspace.value = ''
-  activeSessionId.value = null
-  messages.value = []
-  sessions.value = []
-  chatAttachments.value = []
-  try {
-    window.localStorage?.removeItem(LAST_WORKSPACE_STORAGE_KEY)
-  } catch {}
+  selectedKey.value = 'home'
+  try { window.localStorage?.removeItem(LAST_WORKSPACE_STORAGE_KEY) } catch {}
 }
 
 const pickWorkspace = async () => {
   const [workspace] = await window.fileDialog?.pickFolder() || []
   if (!workspace) return null
   await switchWorkspace(workspace)
-  return currentWorkspace.value === workspace ? workspace : null
+  return currentWorkspace.value
 }
 
-const sendDraft = async () => {
-  if (!draft.value.trim()) return
-  const text = draft.value.trim()
-  const attachments = chatAttachments.value
-  if (await send({ text, attachments })) {
-    draft.value = ''
-    chatAttachments.value = []
-  }
+const sendFromChat = payload => send(payload)
+const cancel = () => {
+  const target = current.value
+  void window.agent.cancel({ sessionKey: target.sessionKey, runId: target.runId }).catch(cause => { target.error = cause.message })
 }
-
-const pickChatFiles = async () => {
-  const paths = await window.fileDialog?.pickFiles() || []
-  chatAttachments.value = [...new Set([...chatAttachments.value, ...paths])]
-}
-
-const cancel = () => window.agent?.cancel()
 
 const pushNav = entry => {
-  const current = navHistory.value[navIndex.value]
-  if (entry.type === 'home' && current?.type === 'home') return
-  if (entry.type === 'session' && current?.type === 'session' && current.id === entry.id && current.workspace === entry.workspace) return
-  navHistory.value = [...navHistory.value.slice(0, navIndex.value + 1), entry]
+  const key = entry.sessionKey || 'home'
+  if (navHistory.value[navIndex.value]?.sessionKey === key) return
+  navHistory.value = [...navHistory.value.slice(0, navIndex.value + 1), { sessionKey: key }]
   navIndex.value = navHistory.value.length - 1
 }
 
 const applyNavEntry = async entry => {
-  if (!entry) return
-  if (entry.type === 'home') {
-    await newChat(false)
-    return
-  }
-  if (entry.type === 'session') {
-    await resumeSession({ id: entry.id, workspace: entry.workspace, title: entry.title }, false)
-  }
+  if (!entry?.sessionKey || entry.sessionKey === 'home') { selectedKey.value = 'home'; return }
+  const session = store.entries.get(entry.sessionKey)
+  if (session) await resumeSession(session, false)
 }
 
 const goBack = async () => {
-  if (busy.value || navIndex.value <= 0) return
+  if (navIndex.value <= 0) return
   navIndex.value -= 1
   await applyNavEntry(navHistory.value[navIndex.value])
 }
-
 const goForward = async () => {
-  if (busy.value || navIndex.value >= navHistory.value.length - 1) return
+  if (navIndex.value >= navHistory.value.length - 1) return
   navIndex.value += 1
   await applyNavEntry(navHistory.value[navIndex.value])
 }
@@ -712,67 +640,23 @@ const handleMenuAction = action => {
   else if (action === 'about') infoModal.value = 'about'
 }
 
-const startResumeRequest = async (session, requestId) => {
-  if (!window.agent?.resume) {
-    if (requestId === resumeRequestId) sessionLoading.value = false
-    return
-  }
-  restoringWorkspace = session.workspace
-  try {
-    await window.agent.resume({ workspace: session.workspace, sessionId: session.id })
-  } catch (cause) {
-    if (restoringWorkspace === session.workspace) restoringWorkspace = null
-    if (requestId !== resumeRequestId) return
-    sessionLoading.value = false
-    activeSessionId.value = null
-    loadingSessionTitle.value = ''
-    error.value = cause.message
-  }
-}
-
 const resumeSession = async (session, recordNav = true) => {
-  if (busy.value || !session?.id || !session?.workspace) return
-  if (
-    activeSessionId.value === session.id
-    && currentWorkspace.value === session.workspace
-    && (sessionLoading.value || messages.value.length > 0)
-  ) return
-  resumeRequestId += 1
-  const requestId = resumeRequestId
-  const sameWorkspace = session.workspace === currentWorkspace.value
-  error.value = ''
-  permissionQueue.value = []
-  question.value = null
-  messages.value = []
-  chatAttachments.value = []
-  activeSessionId.value = session.id
-  loadingSessionTitle.value = session.title || ''
-  currentWorkspace.value = session.workspace
-  if (!sameWorkspace) sessions.value = []
-  sessionLoading.value = true
-  if (recordNav) pushNav({ type: 'session', id: session.id, workspace: session.workspace, title: session.title || '' })
-  if (restoringWorkspace === session.workspace) {
-    pendingResume = { session, requestId }
-    pendingClear = false
-    return
-  }
-  pendingResume = null
-  pendingClear = false
-  await startResumeRequest(session, requestId)
+  try {
+    await store.select(session)
+    rememberWorkspace(currentWorkspace.value)
+    if (recordNav) pushNav(session)
+  } catch (cause) { error.value = cause.message }
 }
 
 const decide = async allowed => {
-  const current = permission.value
-  if (!current || decidingPermission) return
-  decidingPermission = true
+  const target = current.value
+  const request = target.permissionQueue[0]
+  if (!request || decidingPermissions.has(target.sessionKey)) return
+  decidingPermissions.add(target.sessionKey)
   try {
-    await window.agent.permission({ id: current.id, allowed })
-    permissionQueue.value = permissionQueue.value.filter(item => item.id !== current.id)
-  } catch (cause) {
-    error.value = cause.message
-  } finally {
-    decidingPermission = false
-  }
+    await window.agent.permission({ sessionKey: target.sessionKey, runId: target.runId, id: request.id, allowed })
+  } catch (cause) { target.error = cause.message }
+  finally { decidingPermissions.delete(target.sessionKey) }
 }
 
 const chooseAnswer = (item, label) => {
@@ -787,31 +671,27 @@ const chooseAnswer = (item, label) => {
 }
 
 const answerQuestions = submit => {
-  window.agent?.answer({ id: question.value.id, answers: submit ? { ...answerValues.value } : null })
-  question.value = null
+  const target = current.value
+  void window.agent.answer({ sessionKey: target.sessionKey, runId: target.runId, id: target.question.id, answers: submit ? { ...target.answerValues } : null }).catch(cause => { target.error = cause.message })
 }
 
 const newChat = async (recordNav = true) => {
-  if (busy.value) return
-  resumeRequestId += 1
-  pendingResume = null
-  const wasRestoring = Boolean(restoringWorkspace)
-  sessionLoading.value = false
-  loadingSessionTitle.value = ''
-  messages.value = []
-  activeSessionId.value = null
-  error.value = ''
-  busy.value = false
-  if (recordNav) pushNav({ type: 'home' })
-  if (wasRestoring) {
-    pendingClear = true
-    return
+  if (currentWorkspace.value) await store.create(currentWorkspace.value)
+  else selectedKey.value = 'home'
+  if (recordNav) pushNav(current.value)
+  if (currentWorkspace.value) void window.agent.readSettings({ workspace: currentWorkspace.value }).catch(cause => { error.value = cause.message })
+}
+
+const openProjectSettings = async workspace => {
+  if (!workspace) return
+  if (currentWorkspace.value !== workspace) {
+    await switchWorkspace(workspace)
   }
-  await window.agent?.clear()
+  await openSettings()
 }
 
 const openSettings = async () => {
-  if (busy.value || !window.agent) return
+  if (!window.agent) return
   if (!currentWorkspace.value && !await pickWorkspace()) return
   settingsError.value = ''
   settingsOpen.value = true

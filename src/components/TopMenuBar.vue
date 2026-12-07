@@ -52,9 +52,9 @@ const menus = [
     id: 'file',
     label: '文件',
     items: [
-      { id: 'new-task', label: '新任务', shortcut: 'Ctrl+N', disableWhenBusy: true },
-      { id: 'select-workspace', label: '选择项目目录', disableWhenBusy: true },
-      { id: 'open-settings', label: '模型连接', disableWhenBusy: true },
+      { id: 'new-task', label: '新任务', shortcut: 'Ctrl+N' },
+      { id: 'select-workspace', label: '选择项目目录' },
+      { id: 'open-settings', label: '模型连接' },
       { divider: true },
       { id: 'close-window', label: '关闭窗口' }
     ]
@@ -78,7 +78,7 @@ const menus = [
     label: '视图',
     items: [
       { id: 'toggle-sidebar', label: '切换侧边栏' },
-      { id: 'go-home', label: '工作区首页', disableWhenBusy: true },
+      { id: 'go-home', label: '工作区首页' },
       { id: 'cancel-run', label: '停止运行', requireBusy: true }
     ]
   },

@@ -1,0 +1,12 @@
+// Keep this entry free of Agent runtime and terminal UI imports.
+export { loadDesktopHistory, loadDesktopSession } from '../src/utils/sessionHistory.js'
+export { getEfrexConfigHomeDir } from '../src/utils/envUtils.js'
+export { validateUuid, extractJsonStringField } from '../src/utils/sessionStoragePortable.js'
+export { readDesktopConnection, saveDesktopConnection } from '../src/utils/settings/desktopConnection.js'
+export {
+  MAX_DESKTOP_IMAGE_FILE_BYTES,
+  MAX_DESKTOP_PASTED_IMAGES,
+  inspectDesktopAttachmentPath,
+  readDesktopImageFileMeta,
+  validateDesktopPastedImages
+} from '../src/utils/imagePastePortable.js'

@@ -85,22 +85,21 @@
         </div>
       </div>
 
-      <div class="composer">
-        <div v-if="attachments.length" class="attachment-list">
-          <div v-for="attachment in attachments" :key="attachment.path" class="attachment-chip">
-            <Icon name="file" />
-            <span :title="attachment.path">{{ attachment.name }}</span>
-            <button type="button" aria-label="移除附件" @click="removeAttachment(attachment.path)">
-              <Icon name="close" />
-            </button>
-          </div>
-        </div>
+      <div class="composer" @dragover.prevent @drop.prevent="handleDrop">
+        <AttachmentStrip
+          :items="attachments"
+          @remove="removeAttachment"
+          @reselect="reselectAttachment"
+          @preview="$emit('preview-images', $event)"
+        />
 
         <textarea
+          ref="textareaRef"
           v-model="draft"
           rows="2"
           aria-label="输入任务指令"
           placeholder="描述要执行的任务，Ctrl+Enter 运行"
+          @paste="handlePaste"
           @keydown.ctrl.enter.prevent="submit"
         ></textarea>
 
@@ -147,7 +146,7 @@
             <button
               type="button"
               class="send-button"
-              :disabled="busy || !draft.trim()"
+              :disabled="busy || (!draft.trim() && !attachments.length)"
               aria-label="运行任务"
               @click="submit"
             >
@@ -163,9 +162,15 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from './Icon.vue'
+import AttachmentStrip from './AttachmentStrip.vue'
+import { useAutoResizeTextarea } from '../composables/useAutoResizeTextarea.js'
+import { usePasteAttachments } from '../composables/usePasteAttachments.js'
+import { getNameFromPath } from '../utils/imagePaste.js'
 
 const props = defineProps({
   modelValue: { type: String, default: '' },
+  sessionTarget: { type: Object, default: null },
+  attachments: { type: Array, default: () => [] },
   model: { type: String, default: '' },
   workspace: { type: String, default: '' },
   projects: { type: Array, default: () => [] },
@@ -174,21 +179,45 @@ const props = defineProps({
 
 const emit = defineEmits([
   'update:modelValue',
+  'update:attachments',
   'send',
   'workspace-change',
   'select-workspace',
   'clear-workspace',
-  'open-settings'
+  'open-settings',
+  'preview-images'
 ])
 
+const textareaRef = ref(null)
 const draft = computed({
   get: () => props.modelValue,
   set: value => emit('update:modelValue', value)
 })
 
+useAutoResizeTextarea(textareaRef, () => draft.value)
+
+const attachments = computed({
+  get: () => props.attachments,
+  set: value => emit('update:attachments', value)
+})
+
+const {
+  addPickedPaths,
+  reselectAttachment,
+  handlePaste: pasteAttachments,
+  handleDrop,
+  removeAttachment,
+  clearAttachments,
+  buildPayload
+} = usePasteAttachments({
+  isDisabled: () => props.busy,
+  itemsRef: attachments,
+  getTarget: () => props.sessionTarget
+})
+
 const submit = () => {
-  if (props.busy || !draft.value.trim()) return
-  emit('send', { text: draft.value.trim(), attachments: attachments.value.map(item => item.path) })
+  if (props.busy || (!draft.value.trim() && !attachments.value.length)) return
+  emit('send', { text: draft.value.trim(), ...buildPayload(), rawAttachments: [...attachments.value] })
 }
 
 const attachmentPicker = ref(null)
@@ -197,7 +226,6 @@ const projectPicker = ref(null)
 const projectSearchInput = ref(null)
 const isProjectMenuOpen = ref(false)
 const projectQuery = ref('')
-const attachments = ref([])
 
 const filteredProjects = computed(() => {
   const q = projectQuery.value.toLowerCase()
@@ -231,32 +259,22 @@ const clearProject = () => {
   emit('clear-workspace')
 }
 
-watch(() => props.workspace, () => {
-  attachments.value = []
-})
-
-const getNameFromPath = path => path.split(/[\\/]/).filter(Boolean).pop() || path
 
 const pickAttachment = async type => {
   isAttachmentMenuOpen.value = false
   const picker = type === 'folder' ? window.fileDialog?.pickFolder : window.fileDialog?.pickFiles
   if (!picker) return
 
+  const target = props.sessionTarget
   const paths = await picker()
   if (type === 'folder') {
     if (paths[0]) emit('workspace-change', paths[0])
     return
   }
-  const existingPaths = new Set(attachments.value.map(attachment => attachment.path))
-  const additions = paths
-    .filter(path => !existingPaths.has(path))
-    .map(path => ({ path, name: getNameFromPath(path), type }))
-  attachments.value.push(...additions)
+  await addPickedPaths(paths, target)
 }
 
-const removeAttachment = path => {
-  attachments.value = attachments.value.filter(attachment => attachment.path !== path)
-}
+const handlePaste = event => pasteAttachments(event, () => draft.value, next => { draft.value = next })
 
 const closeMenus = event => {
   if (event.type === 'keydown' && event.key !== 'Escape') return

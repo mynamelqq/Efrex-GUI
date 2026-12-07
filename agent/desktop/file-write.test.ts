@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { sendAgent, commandAgent, stopAgent } from '../../desktop-agent.js'
+import { sendAgent, commandAgent, stopAgent } from './test-client.ts'
 
 test('desktop agent can write a file in its selected workspace', async () => {
   const workspace = mkdtempSync(path.join(tmpdir(), 'efrex-write-test-'))

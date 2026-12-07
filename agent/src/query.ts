@@ -149,7 +149,10 @@ async function* queryLoop(
   const config = buildQueryConfig()
 
   let state: State = {
-    messages: params.messages,
+    // The desktop consumer appends yielded messages to its transcript array.
+    // Own the turn history so those appends cannot duplicate tool calls/results
+    // when the query constructs its next model request.
+    messages: [...params.messages],
     toolUseContext: params.toolUseContext,
     stopHookActive: undefined,
     hasAttemptedReactiveCompact: false,

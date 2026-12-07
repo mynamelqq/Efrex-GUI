@@ -1,0 +1,135 @@
+// Run with: npm run test:electron (uses only a temporary profile and localhost model).
+import { app, BrowserWindow } from 'electron'
+import { createServer } from 'node:http'
+import { mkdtempSync, mkdirSync, writeFileSync, utimesSync } from 'node:fs'
+import path from 'node:path'
+import { tmpdir } from 'node:os'
+import { randomUUID } from 'node:crypto'
+import assert from 'node:assert/strict'
+import { SessionRepository } from '../desktop/session-repository.js'
+
+const directory = mkdtempSync(path.join(tmpdir(), 'efrex-electron-smoke-'))
+const profile = path.join(directory, 'profile')
+const config = path.join(directory, 'config')
+const workspace = path.join(directory, 'workspace')
+for (const folder of [profile, config, workspace]) mkdirSync(folder, { recursive: true })
+app.setPath('userData', profile)
+process.env.Efrex_CONFIG_DIR = config
+process.env.CONFIG_DIR = config
+delete process.env.NODE_ENV
+writeFileSync(path.join(profile, 'workspaces.json'), JSON.stringify([workspace]))
+
+const id = randomUUID()
+const project = path.join(config, 'projects', workspace.replace(/[^a-zA-Z0-9]/g, '-'))
+mkdirSync(project, { recursive: true })
+writeFileSync(path.join(project, `${id}.jsonl`), [
+  { uuid: randomUUID(), parentUuid: null, type: 'user', cwd: workspace, message: { content: '示例历史' } }
+].map(item => JSON.stringify(item)).join('\n') + '\n')
+const historyDate = new Date('2020-01-01T00:00:00Z')
+utimesSync(path.join(project, `${id}.jsonl`), historyDate, historyDate)
+
+const server = createServer(async (request, response) => {
+  let body = ''
+  for await (const chunk of request) body += chunk
+  const input = JSON.parse(body)
+  const lastUser = input.messages.filter(message => message.role === 'user').at(-1)
+  const marker = JSON.stringify(lastUser?.content || '').match(/smoke-\d/)?.[0] || 'smoke'
+  response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+  const chunk = (content, finish_reason = null) => `data: ${JSON.stringify({ id: 'test', object: 'chat.completion.chunk', model: 'local-smoke', choices: [{ index: 0, delta: content ? { content } : {}, finish_reason }] })}\n\n`
+  response.write(chunk(`result-${marker}`))
+  setTimeout(() => { response.end(chunk('', 'stop') + 'data: [DONE]\n\n') }, 2500)
+})
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+writeFileSync(path.join(config, 'settings.json'), JSON.stringify({ env: { AUTH_TOKEN: 'fixture', BASE_URL: `http://127.0.0.1:${server.address().port}/v1`, MODEL: 'local-smoke', Provider: 'OPENAI' } }))
+
+await import('../index.js')
+async function run() {
+  await app.whenReady()
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
+  async function until(predicate, label) {
+    const deadline = Date.now() + 20000
+    while (Date.now() < deadline) { if (await predicate()) return; await delay(50) }
+    throw new Error(`Timeout: ${label}`)
+  }
+  const errors = []
+  try {
+    await until(() => BrowserWindow.getAllWindows().length === 1, 'window')
+    const win = BrowserWindow.getAllWindows()[0]
+    win.webContents.on('console-message', details => { if (details.level === 'error') { errors.push(details.message); console.error('RENDERER:', details.message) } })
+    const evaluate = source => win.webContents.executeJavaScript(source).catch(error => { console.error('Failed smoke step:', source.slice(0, 160)); throw error })
+    await until(() => evaluate(`document.querySelector('.shell')?.dataset.sessionReady === 'true' && !!document.querySelector('.recent-link')`), 'history index')
+  const initial = await evaluate('window.agent.snapshot()')
+  assert.equal(initial.sessions.find(session => session.id === id).date, historyDate.toISOString())
+    assert.equal(await evaluate(`document.querySelectorAll('.recent-link .session-indicator').length`), 0)
+    await evaluate(`document.querySelector('.recent-link').click()`)
+    await until(() => evaluate(`!!document.querySelector('.chat-compose textarea')`), 'read-only history')
+    await evaluate(`(() => { const input = document.querySelector('.chat-compose textarea'); input.value = '历史草稿'; input.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+    await evaluate(`document.querySelector('.new-task').click()`)
+    await until(() => evaluate(`!!document.querySelector('.hero textarea')`), 'new task')
+    await evaluate(`[...document.querySelectorAll('.recent-link')].find(link => link.textContent.includes('示例历史')).click()`)
+    await until(() => evaluate(`document.querySelector('.chat-compose textarea')?.value === '历史草稿'`), 'draft restored')
+
+    const sessions = await evaluate(`(async () => {
+      const sessions = []
+      for (let index = 0; index < 5; index++) {
+        const session = await window.agent.create({ workspace: ${JSON.stringify(workspace)} })
+        await window.agent.send({ sessionKey: session.sessionKey, submissionId: crypto.randomUUID(), text: 'smoke-' + index })
+        sessions.push(session)
+      }
+      return sessions
+    })()`)
+    const snapshot = await evaluate('window.agent.snapshot()')
+    assert.equal(snapshot.sessions.filter(session => ['starting', 'running', 'waiting'].includes(session.status)).length, 4)
+    assert.equal(snapshot.sessions.find(session => session.id === sessions[4].id).status, 'queued')
+    const attached = new Promise(resolve => win.webContents.once('did-finish-load', resolve))
+    win.reload()
+    await attached
+    await until(() => evaluate(`!!document.querySelector('.recent-link .session-indicator.is-running')`), 'running spinner')
+    const spinner = await evaluate(`(() => {
+      const indicator = document.querySelector('.recent-link .session-indicator.is-running')
+      const title = indicator.parentElement.querySelector('.session-link-title')
+      return { animation: getComputedStyle(indicator).animationName, right: indicator.getBoundingClientRect().left >= title.getBoundingClientRect().right }
+    })()`)
+    assert.equal(spinner.animation, 'session-spin')
+    assert.equal(spinner.right, true)
+    writeFileSync(path.join(directory, 'sidebar-running.png'), (await win.webContents.capturePage()).toPNG())
+    await evaluate('windowControls.close()')
+    assert.equal(win.isVisible(), false)
+    await until(async () => {
+      const current = await evaluate('window.agent.snapshot()')
+      return sessions.every(session => current.sessions.find(item => item.id === session.id)?.status === 'idle')
+    }, 'hidden-window execution and queue')
+    win.show()
+    const loaded = new Promise(resolve => win.webContents.once('did-finish-load', resolve))
+    win.reload()
+    await loaded
+    await until(() => evaluate(`[...document.querySelectorAll('.recent-link')].some(link => link.textContent.includes('smoke-0'))`), 'renderer reattachment')
+    await evaluate(`[...document.querySelectorAll('.recent-link')].find(link => link.textContent.includes('smoke-0')).click()`)
+    await until(() => evaluate(`document.querySelector('.chat-stream')?.textContent.includes('result-smoke-0')`), 'session-specific output')
+    assert.equal(await evaluate(`[...document.querySelectorAll('.recent-link')].some(link => link.disabled)`), false)
+    await evaluate(`document.querySelector('.sidebar-show-more')?.click()`)
+    await until(() => evaluate(`[...document.querySelectorAll('.recent-link')].some(link => link.textContent.includes('示例历史'))`), 'expanded history')
+    assert.equal(await evaluate(`!![...document.querySelectorAll('.recent-link')].find(link => link.textContent.includes('示例历史')).querySelector('.session-indicator')`), false)
+    await evaluate(`[...document.querySelectorAll('.recent-link')].find(link => link.textContent.includes('示例历史')).click()`)
+    await until(() => evaluate(`document.querySelector('.chat-compose textarea')?.value === '历史草稿'`), 'persistent draft after reload')
+    assert.equal(errors.length, 0, errors.join('\n'))
+    const saved = new SessionRepository(path.join(profile, 'session-state')).snapshotDrafts()
+    assert.ok(Object.values(saved).some(draft => draft.text === '历史草稿'))
+    const draftSession = (await evaluate('window.agent.snapshot()')).sessions.find(session => session.id === id)
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO2Xf3sAAAAASUVORK5CYII='
+    await evaluate(`window.agent.saveDraft({ key: ${JSON.stringify(draftSession.sessionKey)}, draft: { text: '历史草稿', revision: ${Date.now() + 1000}, attachments: [
+      { id: 'inline', kind: 'image', name: '草稿图片.png', mediaType: 'image/png', base64: '${png}' },
+      { id: 'external', kind: 'file', name: 'selected.txt', path: ${JSON.stringify(path.join(workspace, 'selected.txt'))} }
+    ] } })`)
+    console.log('PASS Electron IPC: 4 workers, FIFO queue, hidden-window execution, navigation, renderer reload and persistent drafts')
+    console.log(`SMOKE_PROFILE=${directory}`)
+    if (process.env.EFREX_SMOKE_HOLD) await delay(60000)
+    app.quit()
+  } catch (error) {
+    console.error(error)
+    process.exitCode = 1
+    app.quit()
+  }
+  app.once('will-quit', () => { server.close(); if (process.exitCode) app.exit(process.exitCode) })
+}
+void run().catch(error => { console.error(error); app.exit(1) })

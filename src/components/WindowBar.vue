@@ -17,7 +17,7 @@
           class="window-nav-btn"
           aria-label="后退"
           title="后退"
-          :disabled="busy || !canGoBack"
+          :disabled="!canGoBack"
           @click="$emit('nav-back')"
         >
           <Icon name="chevron-left" />
@@ -27,7 +27,7 @@
           class="window-nav-btn"
           aria-label="前进"
           title="前进"
-          :disabled="busy || !canGoForward"
+          :disabled="!canGoForward"
           @click="$emit('nav-forward')"
         >
           <Icon name="chevron-right" />

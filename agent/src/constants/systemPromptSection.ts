@@ -12,7 +12,16 @@ type SystemPromptSection = {//单个提示片段实体
   compute: ComputeFn//
   cacheBreak: boolean//false时启用缓存，一次计算多次复用
 }//系统提示词（System Prompt）分片缓存管理器，属于 LLM 对话上下文工程模块。
-
+/**
+ * Create a memoized system prompt section.
+ * Computed once, cached until /clear or /compact.
+ */
+export function systemPromptSection(
+  name: string,
+  compute: ComputeFn,
+): SystemPromptSection {
+  return { name, compute, cacheBreak: false }
+}
 /**
  * Create a volatile system prompt section that recomputes every turn.
  * This WILL break the prompt cache when the value changes.

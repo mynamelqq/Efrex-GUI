@@ -1,5 +1,4 @@
 import type { UUID } from 'crypto'
-import {COMMANDS}from "src/commands"
 
 import { basename } from 'path'
 import { logForDebugging } from './debug.js'
@@ -1638,7 +1637,7 @@ export function getFirstMeaningfulUserMessageTextContent<T extends Message>(
 }
 export const builtInCommandNames = memoize(
   (): Set<string> =>
-    new Set(COMMANDS().flatMap(_ => [_.name, ...(_.aliases ?? [])])),
+    new Set(['model', 'effort', 'theme', 'clear', 'reset', 'new', 'resume', 'continue', 'exit', 'quit', 'status', 'mcp', 'compact', 'login', 'logout']),
 )
 /**
  * Sync tail read for reAppendSessionMetadata's external-writer check.

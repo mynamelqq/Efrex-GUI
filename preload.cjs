@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron')
+const { contextBridge, ipcRenderer, webUtils } = require('electron')
 
 contextBridge.exposeInMainWorld('windowControls', {
   minimize: () => ipcRenderer.invoke('window:minimize'),
@@ -9,21 +9,47 @@ contextBridge.exposeInMainWorld('windowControls', {
 
 contextBridge.exposeInMainWorld('fileDialog', {
   pickFiles: () => ipcRenderer.invoke('dialog:pick-attachment', 'file'),
-  pickFolder: () => ipcRenderer.invoke('dialog:pick-attachment', 'folder')
+  pickFolder: () => ipcRenderer.invoke('dialog:pick-attachment', 'folder'),
+  getPathForFile: file => {
+    try {
+      return webUtils.getPathForFile(file) || ''
+    } catch {
+      return ''
+    }
+  },
+  authorizePastedPaths: paths => ipcRenderer.invoke('file:authorize-pasted', paths),
+  readImagePreview: filePath => ipcRenderer.invoke('file:read-image-preview', filePath),
+  readClipboard: () => ipcRenderer.invoke('clipboard:read')
 })
 contextBridge.exposeInMainWorld('agent', {
-  start: payload => ipcRenderer.invoke('agent:start', payload),
+  create: payload => ipcRenderer.invoke('agent:create', payload),
+  load: payload => ipcRenderer.invoke('agent:load', payload),
+  snapshot: () => ipcRenderer.invoke('agent:snapshot'),
+  saveDraft: payload => ipcRenderer.invoke('agent:draft', payload),
+  focusAck: () => ipcRenderer.invoke('agent:focus-ack'),
+  onFocus: callback => {
+    const listener = (_event, key) => callback(key)
+    ipcRenderer.on('agent:focus', listener)
+    return () => ipcRenderer.removeListener('agent:focus', listener)
+  },
+  onFlushDrafts: callback => {
+    const listener = async () => {
+      try { await callback() }
+      finally { await ipcRenderer.invoke('agent:drafts-flushed') }
+    }
+    ipcRenderer.on('agent:flush-drafts', listener)
+    return () => ipcRenderer.removeListener('agent:flush-drafts', listener)
+  },
   send: payload => ipcRenderer.invoke('agent:send', payload),
-  cancel: () => ipcRenderer.invoke('agent:cancel'),
-  clear: () => ipcRenderer.invoke('agent:clear'),
-  resume: payload => ipcRenderer.invoke('agent:resume', payload),
+  cancel: payload => ipcRenderer.invoke('agent:cancel', payload),
   history: () => ipcRenderer.invoke('agent:history'),
-  stop: () => ipcRenderer.invoke('agent:stop'),
   permission: value => ipcRenderer.invoke('agent:permission', value),
+  setPermissionMode: payload => ipcRenderer.invoke('agent:permission-mode', payload),
   answer: value => ipcRenderer.invoke('agent:answer', value),
   readSettings: payload => ipcRenderer.invoke('agent:settings:read', payload),
   saveSettings: payload => ipcRenderer.invoke('agent:settings:save', payload),
   openExternal: url => ipcRenderer.invoke('link:open-external', url),
+  openWorkspaceFolder: workspace => ipcRenderer.invoke('workspace:open-folder', workspace),
   onEvent: callback => {
     const listener = (_event, value) => callback(value)
     ipcRenderer.on('agent:event', listener)

@@ -1,0 +1,56 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync } from 'node:fs'
+import path from 'node:path'
+import { tmpdir } from 'node:os'
+import { SessionRepository } from '../desktop/session-repository.js'
+
+test('draft restart restores cached inline images and requires new authorization for external paths', () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'efrex-drafts-'))
+  try {
+    const repository = new SessionRepository(directory)
+    const image = Buffer.from('image bytes').toString('base64')
+    repository.saveDraft('s', { text: 'draft', revision: 2, attachments: [
+      { id: 'inline', kind: 'image', base64: image, mediaType: 'image/png' },
+      { id: 'external', kind: 'file', path: 'C:\\selected.txt' }
+    ] })
+    repository.saveDraft('s', { text: 'older', revision: 1 })
+    assert.equal(readFileSync(repository.file, 'utf8').includes(image), false)
+    const restored = new SessionRepository(directory).recoverDrafts().s
+    assert.equal(restored.text, 'draft')
+    assert.equal(restored.attachments[0].base64, image)
+    assert.equal(restored.attachments[1].needsReauthorize, true)
+    repository.saveDraft('s', { text: '', revision: 3, attachments: [] })
+    repository.collectAssets()
+    assert.equal(readdirSync(repository.assets).length, 0)
+  } finally { rmSync(directory, { force: true, recursive: true }) }
+})
+
+test('queued submission recovers as draft once, preserves newer input and does not auto-run', () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'efrex-recovery-'))
+  try {
+    const repository = new SessionRepository(directory)
+    repository.saveDraft('s', { text: 'newer', revision: 2, attachments: [] })
+    repository.checkpoint([{ sessionKey: 's', status: 'queued', pendingSubmission: { text: 'queued' } }])
+    const restored = new SessionRepository(directory)
+    assert.equal(restored.recoverDrafts().s.text, 'queued\nnewer')
+    assert.equal(restored.snapshotDrafts().s.text, 'newer')
+    // Persist startup recovery and clear pending runtime metadata.
+    restored.saveDraft('s', restored.recoverDrafts().s)
+    restored.checkpoint([{ sessionKey: 's', status: 'interrupted' }])
+    assert.equal(new SessionRepository(directory).recoverDrafts().s.text, 'queued\nnewer')
+  } finally { rmSync(directory, { force: true, recursive: true }) }
+})
+
+test('missing cached image survives startup as an invalid attachment instead of preventing launch', () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'efrex-missing-image-'))
+  try {
+    const repository = new SessionRepository(directory)
+    repository.saveDraft('s', { text: 'keep', attachments: [{ id: 'i', kind: 'image', base64: 'aW1hZ2U=' }] })
+    unlinkSync(path.join(repository.assets, readdirSync(repository.assets)[0]))
+    const restored = repository.recoverDrafts().s
+    assert.equal(restored.attachments[0].missing, true)
+    assert.doesNotThrow(() => repository.saveDraft('s', restored))
+    assert.equal(repository.recoverDrafts().s.text, 'keep')
+  } finally { rmSync(directory, { recursive: true, force: true }) }
+})

@@ -1,0 +1,149 @@
+import { createReadStream, realpathSync } from 'node:fs'
+import { readdir, stat } from 'node:fs/promises'
+import { createInterface } from 'node:readline'
+import { join, resolve } from 'node:path'
+import { getEfrexConfigHomeDir } from './envUtils.js'
+import { cleanImageAttachmentMetaText } from './imagePastePortable.js'
+import { validateUuid } from './sessionStoragePortable.js'
+import { projectDesktopMessages } from './desktopMessages.js'
+
+export type DesktopSession = {
+  id: string
+  workspace: string
+  title: string
+  date: string
+}
+
+const readHeader = async (filePath: string) => {
+  const stream = createReadStream(filePath, { encoding: 'utf8' })
+  const rl = createInterface({ input: stream, crlfDelay: Infinity })
+  let workspace = ''
+  let title = ''
+  try {
+    for await (const line of rl) {
+      if (!line.trim()) continue
+      let entry: Record<string, any>
+      try { entry = JSON.parse(line) } catch { continue }
+      if (!workspace && typeof entry.cwd === 'string') workspace = resolve(entry.cwd)
+      if (entry.type !== 'user' || entry.isMeta || entry.isVisibleInTranscriptOnly) continue
+      const content = entry.message?.content
+      if (Array.isArray(content) && content.some(block => block.type === 'tool_result')) continue
+      const rawText = typeof content === 'string'
+        ? content
+        : Array.isArray(content)
+          ? content.filter(block => block.type === 'text').map(block => block.text || '').join('')
+          : ''
+      const cleaned = cleanImageAttachmentMetaText(rawText)
+      const hasImage = Array.isArray(content) && content.some(block => block.type === 'image')
+      title = cleaned.split('\n')[0].trim().slice(0, 80) || (hasImage ? '图片分析' : '')
+      if (workspace && title) break
+    }
+    return { workspace, title }
+  } finally {
+    rl.close()
+    stream.destroy()
+  }
+}
+
+/** Read project transcripts without initializing the Agent runtime. */
+export async function loadDesktopHistory(limitPerProject = 20, maxSessions = 100): Promise<DesktopSession[]> {
+  const projectsDir = join(getEfrexConfigHomeDir(), 'projects')
+  let projects
+  try { projects = await readdir(projectsDir, { withFileTypes: true }) }
+  catch { return [] }
+  const candidates: Array<{ id: string; filePath: string; modified: number }> = []
+  for (const project of projects) {
+    if (!project.isDirectory()) continue
+    const projectDir = join(projectsDir, project.name)
+    let files
+    try { files = await readdir(projectDir, { withFileTypes: true }) }
+    catch { continue }
+    const projectSessions = (await Promise.all(files.filter(file => file.isFile() && file.name.endsWith('.jsonl')).map(async file => {
+      const id = validateUuid(file.name.slice(0, -6))
+      if (!id) return null
+      const filePath = join(projectDir, file.name)
+      try { return { id, filePath, modified: (await stat(filePath)).mtimeMs } }
+      catch { return null }
+    }))).filter(Boolean) as typeof candidates
+    projectSessions.sort((left, right) => right.modified - left.modified)
+    candidates.push(...projectSessions.slice(0, limitPerProject))
+  }
+  candidates.sort((left, right) => right.modified - left.modified)
+  const sessions: DesktopSession[] = []
+  const seen = new Set<string>()
+  for (const candidate of candidates) {
+    if (sessions.length >= maxSessions) break
+    let header
+    try { header = await readHeader(candidate.filePath) }
+    catch { continue }
+    if (!header.workspace || !header.title) continue
+    const key = `${process.platform === 'win32' ? header.workspace.toLowerCase() : header.workspace}:${candidate.id}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    sessions.push({ id: candidate.id, workspace: header.workspace, title: header.title, date: new Date(candidate.modified).toISOString() })
+  }
+  return sessions
+}
+
+/** Load a single transcript for viewing, without changing Agent session state. */
+export async function loadDesktopSession(workspace: string, sessionId: string) {
+  if (!validateUuid(sessionId)) throw new Error('无效的会话 ID')
+  const normalized = (value: string) => {
+    let canonical = resolve(value)
+    try { canonical = realpathSync.native(canonical) } catch {}
+    return process.platform === 'win32' ? canonical.toLowerCase() : canonical
+  }
+  const projectsDir = join(getEfrexConfigHomeDir(), 'projects')
+  const projects = await readdir(projectsDir, { withFileTypes: true })
+  for (const project of projects) {
+    if (!project.isDirectory()) continue
+    const filePath = join(projectsDir, project.name, `${sessionId}.jsonl`)
+    let header
+    try { header = await readHeader(filePath) } catch { continue }
+    if (normalized(header.workspace) !== normalized(workspace)) continue
+    const stream = createReadStream(filePath, { encoding: 'utf8' })
+    const rl = createInterface({ input: stream, crlfDelay: Infinity })
+    const records: any[] = []
+    let permissionMode: string | undefined
+    try {
+      for await (const line of rl) {
+        try {
+          const record = JSON.parse(line)
+          if (record.type === 'mode' && typeof record.mode === 'string') permissionMode = record.mode
+          if (record.uuid && !record.isSidechain) records.push(record)
+        } catch { /* An interrupted write may leave an incomplete final line. */ }
+      }
+    } finally { rl.close(); stream.destroy() }
+    // Follow the latest leaf, rather than rendering abandoned branches twice.
+    const indexed = new Map(records.filter(record => record.uuid).map(record => [record.uuid, record]))
+    const removed = new Map<string, string | null>()
+    for (const record of records) {
+      for (const id of record.snipMetadata?.removedUuids || []) {
+        removed.set(id, indexed.get(id)?.parentUuid || null)
+        indexed.delete(id)
+      }
+    }
+    for (const record of indexed.values()) {
+      const seen = new Set()
+      while (record.parentUuid && removed.has(record.parentUuid) && !seen.has(record.parentUuid)) {
+        seen.add(record.parentUuid)
+        record.parentUuid = removed.get(record.parentUuid)
+      }
+    }
+    let selected = records
+    const last = [...indexed.values()].findLast(record => record.type === 'user' || record.type === 'assistant')
+    if (last?.uuid && records.some(record => 'parentUuid' in record)) {
+      const chain: any[] = []
+      const seen = new Set()
+      let cursor = last
+      while (cursor && !seen.has(cursor.uuid)) {
+        seen.add(cursor.uuid)
+        chain.push(cursor)
+        cursor = indexed.get(cursor.parentUuid)
+      }
+      selected = chain.reverse()
+    }
+    return { messages: projectDesktopMessages(selected), permissionMode }
+  }
+  throw new Error('找不到该项目的会话记录')
+}

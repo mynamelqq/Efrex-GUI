@@ -2,7 +2,9 @@ import { expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { commandAgent, sendAgent, startAgent, stopAgent } from '../../desktop-agent.js'
+import { SessionProcessManager } from '../../desktop/session-manager.js'
+import { loadDesktopSession } from '../../dist/agent-host.mjs'
+import { randomUUID } from 'node:crypto'
 
 test('switching workspaces keeps project settings and sessions isolated', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'efrex-workspace-switch-test-'))
@@ -29,41 +31,40 @@ test('switching workspaces keeps project settings and sessions isolated', async 
   const previous = process.env.Efrex_CONFIG_DIR
   process.env.Efrex_CONFIG_DIR = root
   const events: any[] = []
-  let finishDone: (event: any) => void = () => {}
-  let finishResume: (event: any) => void = () => {}
-  const webContents = {
-    id: 123467, isDestroyed: () => false, once: () => {},
-    send: (_channel: string, event: any) => {
-      events.push(event)
-      if (event.type === 'done' || event.type === 'error' || event.type === 'exit') finishDone(event)
-      if (event.type === 'resumed') finishResume(event)
+  const manager = new SessionProcessManager({ loadHistory: session => loadDesktopSession(session.workspace, session.id) })
+  manager.subscribe(envelope => events.push(envelope))
+  const waitDone = async (key: string) => {
+    const deadline = Date.now() + 10000
+    while (Date.now() < deadline) {
+      const terminal = events.find(event => event.sessionKey === key && ['done', 'error', 'exit'].includes(event.event.type))
+      if (terminal) { expect(terminal.event.type).toBe('done'); return }
+      await Bun.sleep(20)
     }
+    throw new Error('workspace timeout')
   }
-  const deadline = <T>(promise: Promise<T>, label: string) => Promise.race([promise, Bun.sleep(10000).then(() => { throw new Error(`${label} timeout`) })])
   try {
-    let done = new Promise<any>(resolve => { finishDone = resolve })
-    await sendAgent(webContents, 'Task in project A', workspaceA)
-    expect((await deadline(done, 'project A')).type).toBe('done')
-    expect(requests[0]).toBe(1)
-    const sessionA = events.filter(event => event.type === 'sessions').at(-1).sessions[0].id
-    done = new Promise<any>(resolve => { finishDone = resolve })
-    await sendAgent(webContents, 'Task in project B', workspaceB)
-    expect((await deadline(done, 'project B')).type).toBe('done')
-    expect(requests[1]).toBe(1)
-    const sessionB = events.filter(event => event.type === 'sessions').at(-1).sessions[0].id
-    expect(sessionB).not.toBe(sessionA)
-    const pending = sendAgent(webContents, 'Do not run in project A', workspaceA).then(() => 'sent', () => 'stopped')
-    await startAgent(webContents, workspaceB)
-    expect(await deadline(pending, 'interrupted start')).toBe('stopped')
-    expect(requests[0]).toBe(1)
-    await startAgent(webContents, workspaceA)
-    const resumed = new Promise<any>(resolve => { finishResume = resolve })
-    commandAgent(webContents.id, 'resume', { sessionId: sessionA }, workspaceA)
-    const history = await deadline(resumed, 'project A history')
-    expect(history.messages.some((message: any) => message.role === 'user' && message.content === 'Task in project A')).toBe(true)
-    expect(history.messages.some((message: any) => message.role === 'user' && message.content === 'Task in project B')).toBe(false)
+    const a = manager.create(workspaceA)
+    const b = manager.create(workspaceB)
+    await Promise.all([
+      manager.send(a.sessionKey, { text: 'Task in project A', submissionId: randomUUID() }),
+      manager.send(b.sessionKey, { text: 'Task in project B', submissionId: randomUUID() })
+    ])
+    await Promise.all([waitDone(a.sessionKey), waitDone(b.sessionKey)])
+    expect(requests).toEqual([1, 1])
+    expect(a.id).not.toBe(b.id)
+    const loadedA = await loadDesktopSession(a.workspace, a.id)
+    expect(loadedA.messages.some((message: any) => message.content === 'Task in project A')).toBe(true)
+    expect(loadedA.messages.some((message: any) => message.content === 'Task in project B')).toBe(false)
+    await manager.retire(a.sessionKey)
+    const before = events.length
+    await manager.send(a.sessionKey, { text: 'Continue A', submissionId: randomUUID() })
+    const deadline = Date.now() + 10000
+    while (!events.slice(before).some(event => event.sessionKey === a.sessionKey && ['done', 'error'].includes(event.event.type)) && Date.now() < deadline) await Bun.sleep(20)
+    expect(events.slice(before).some(event => event.event.type === 'done')).toBe(true)
+    expect(requests).toEqual([2, 1])
+    expect(a.id).toBe(events.filter(event => event.sessionKey === a.sessionKey && event.event.type === 'session_active').at(-1).event.id)
   } finally {
-    await stopAgent(webContents.id)
+    await manager.shutdown()
     serverA.stop()
     serverB.stop()
     if (previous === undefined) delete process.env.Efrex_CONFIG_DIR

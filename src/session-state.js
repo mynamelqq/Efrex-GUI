@@ -1,0 +1,73 @@
+import { applyAgentEvent, createAssistant, finishAssistant, restoreConversation } from './conversation.js'
+import { latestSessionDate } from './session-order.js'
+
+export const activeStatuses = new Set(['queued', 'starting', 'running', 'waiting'])
+
+export function createSessionState(metadata) {
+  return {
+    ...metadata, status: 'idle', runId: null, seq: 0, messages: [], tasks: [],
+    permissionQueue: [], questionQueue: [], question: null, answerValues: {}, error: '',
+    permissionMode: 'default', model: '', loaded: false, unread: false,
+    draft: '', attachments: [], scrollTop: 0, autoScroll: true
+  }
+}
+
+// 由主进程投影和渲染器共享。从不依赖于 Vue 或 Node。
+export function reduceSessionEvent(session, envelope) {
+  if (envelope.seq <= session.seq) return false
+  const payload = envelope.event
+  if (envelope.runId && session.runId && envelope.runId !== session.runId && payload.type !== 'submitted') return false
+  session.seq = envelope.seq
+  if (payload.type === 'metadata') {
+    session.date = payload.date
+    session.title = payload.title || session.title
+  } else if (payload.date) session.date = latestSessionDate(session.date, payload.date)
+  if (payload.type === 'submitted') {
+    session.runId = envelope.runId
+    session.status = 'queued'
+    session.error = ''
+    session.messages.push({ role: 'user', content: payload.text, attachments: payload.attachments || [], images: payload.displayImages || [] }, createAssistant())
+    session.loaded = true
+    session.title = session.title || payload.text.split('\n')[0].slice(0, 80) || '图片分析'
+  }
+  if (payload.type === 'status') session.status = payload.status
+  if (payload.type === 'storage_error') session.error = payload.message
+  if (payload.type === 'ready' || payload.type === 'settings') {
+    session.model = payload.model || session.model
+  }
+  if (payload.type === 'permission_mode') session.permissionMode = payload.mode
+  if (payload.type === 'history_loaded') {
+    session.messages = restoreConversation(payload.messages)
+    session.permissionMode = payload.permissionMode || session.permissionMode
+    session.model = payload.model || session.model
+    session.loaded = true
+  }
+  if (payload.type === 'resumed' && !activeStatuses.has(session.status)) {
+    session.messages = restoreConversation(payload.messages)
+    session.loaded = true
+  }
+  if (payload.type === 'event' || ['reasoning', 'text', 'step_start', 'tool_call', 'tool_result', 'attachment_loading', 'attachment_loaded'].includes(payload.type)) {
+    if (session.messages.at(-1)?.role !== 'assistant') session.messages.push(createAssistant())
+    applyAgentEvent(session.messages.at(-1), payload)
+  }
+  if (payload.type === 'tasks') session.tasks = payload.tasks || []
+  if (payload.type === 'permission_request' && !session.permissionQueue.some(item => item.id === payload.id)) session.permissionQueue.push(payload)
+  if (payload.type === 'permission_resolved') session.permissionQueue = session.permissionQueue.filter(item => item.id !== payload.id)
+  if (payload.type === 'question_request') {
+    if (!session.questionQueue.some(item => item.id === payload.id)) session.questionQueue.push(payload)
+    if (!session.question) { session.question = session.questionQueue[0]; session.answerValues = {} }
+  }
+  if (payload.type === 'question_resolved') {
+    session.questionQueue = session.questionQueue.filter(item => item.id !== payload.id)
+    if (session.question?.id === payload.id) { session.question = session.questionQueue[0] || null; session.answerValues = {} }
+  }
+  if (['done', 'cancelled', 'error', 'exit'].includes(payload.type)) {
+    session.status = payload.type === 'error' ? 'error' : payload.type === 'exit' ? 'interrupted' : 'idle'
+    session.error = payload.message || (payload.type === 'exit' ? '任务已中断，可继续发送' : '')
+    session.permissionQueue = []
+    session.questionQueue = []
+    session.question = null
+    if (session.messages.at(-1)?.status === 'running') finishAssistant(session.messages.at(-1), payload.type === 'done' ? 'done' : payload.type === 'cancelled' ? 'cancelled' : 'error', Date.now(), payload.usage)
+  }
+  return true
+}

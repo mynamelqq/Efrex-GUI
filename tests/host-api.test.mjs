@@ -1,0 +1,96 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { loadDesktopHistory, loadDesktopSession, readDesktopConnection, saveDesktopConnection } from '../dist/agent-host.mjs'
+
+test('main-process history reads CLI project transcripts without a worker', async () => {
+  const configDir = mkdtempSync(path.join(tmpdir(), 'efrex-host-history-'))
+  const previous = process.env.Efrex_CONFIG_DIR
+  const sessionId = '123e4567-e89b-42d3-a456-426614174000'
+  const workspace = path.join(configDir, 'workspace')
+  const projectDir = path.join(configDir, 'projects', 'test-project')
+  mkdirSync(projectDir, { recursive: true })
+  process.env.Efrex_CONFIG_DIR = configDir
+  try {
+    const transcript = [
+      { type: 'user', cwd: workspace, isMeta: true, message: { content: 'hidden' } },
+      { type: 'user', cwd: workspace, message: { content: [{ type: 'tool_result', content: 'ignore' }] } },
+      { type: 'user', cwd: workspace, message: { content: [{ type: 'text', text: '检查项目\n更多内容' }] } }
+    ]
+    writeFileSync(path.join(projectDir, `${sessionId}.jsonl`), transcript.map(item => JSON.stringify(item)).join('\n'))
+    writeFileSync(path.join(projectDir, 'invalid.jsonl'), JSON.stringify(transcript[2]))
+    const history = await loadDesktopHistory()
+    assert.equal(history.length, 1)
+    assert.equal(history[0].id, sessionId)
+    assert.equal(history[0].workspace, workspace)
+    assert.equal(history[0].title, '检查项目')
+  } finally {
+    if (previous === undefined) delete process.env.Efrex_CONFIG_DIR
+    else process.env.Efrex_CONFIG_DIR = previous
+    rmSync(configDir, { recursive: true, force: true })
+  }
+})
+
+test('main-process settings use the CLI config file and refresh after an external edit', () => {
+  const configDir = mkdtempSync(path.join(tmpdir(), 'efrex-host-settings-'))
+  const previous = process.env.Efrex_CONFIG_DIR
+  process.env.Efrex_CONFIG_DIR = configDir
+  const file = path.join(configDir, 'settings.json')
+  try {
+    writeFileSync(file, JSON.stringify({ permissions: { allow: ['Bash(git status)'] }, env: { OTHER: 'keep' } }))
+    const saved = saveDesktopConnection({ provider: 'openai', model: 'model-a', baseUrl: 'https://example.com/v1', apiKey: 'test-key' })
+    assert.equal(saved.model, 'model-a')
+    assert.equal(saved.hasToken, true)
+    const stored = JSON.parse(readFileSync(file, 'utf8'))
+    assert.deepEqual(stored.permissions, { allow: ['Bash(git status)'] })
+    assert.equal(stored.env.OTHER, 'keep')
+    writeFileSync(file, JSON.stringify({ ...stored, model: 'model-b', env: { ...stored.env, MODEL: 'model-b' } }))
+    assert.equal(readDesktopConnection().model, 'model-b')
+    const workspace = path.join(configDir, 'workspace')
+    mkdirSync(path.join(workspace, '.efrex'), { recursive: true })
+    writeFileSync(path.join(workspace, '.efrex', 'settings.json'), JSON.stringify({ model: 'project-model', env: { MODEL: 'project-model' } }))
+    assert.equal(readDesktopConnection(workspace).model, 'project-model')
+    writeFileSync(path.join(workspace, '.efrex', 'settings.local.json'), JSON.stringify({ model: 'local-model', env: { MODEL: 'local-model' } }))
+    assert.equal(readDesktopConnection(workspace).model, 'local-model')
+  } finally {
+    if (previous === undefined) delete process.env.Efrex_CONFIG_DIR
+    else process.env.Efrex_CONFIG_DIR = previous
+    rmSync(configDir, { recursive: true, force: true })
+  }
+})
+
+test('read-only loading follows the latest branch, joins tool results, preserves images and ignores truncated writes', async () => {
+  const configDir = mkdtempSync(path.join(tmpdir(), 'efrex-host-projection-'))
+  const previous = process.env.Efrex_CONFIG_DIR
+  const sessionId = '123e4567-e89b-42d3-a456-426614174001'
+  const workspace = path.join(configDir, 'workspace')
+  const projectDir = path.join(configDir, 'projects', 'project')
+  mkdirSync(workspace, { recursive: true })
+  mkdirSync(projectDir, { recursive: true })
+  process.env.Efrex_CONFIG_DIR = configDir
+  const originalCwd = process.cwd()
+  try {
+    const records = [
+      { uuid: 'u', parentUuid: null, type: 'user', cwd: workspace, message: { content: [{ type: 'text', text: 'inspect' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'aW1hZ2U=' } }] } },
+      { uuid: 'abandoned', parentUuid: 'u', type: 'assistant', message: { content: 'old branch' } },
+      { uuid: 'tool', parentUuid: 'u', type: 'assistant', message: { content: [{ type: 'tool_use', id: 't', name: 'Read', input: { file_path: 'a.txt' } }] } },
+      { uuid: 'result', parentUuid: 'tool', type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't', content: 'contents' }] } },
+      { uuid: 'system', parentUuid: 'result', type: 'system', subtype: 'boundary' },
+      { uuid: 'end', parentUuid: 'system', type: 'assistant', message: { content: 'latest answer' } }
+    ]
+    writeFileSync(path.join(projectDir, `${sessionId}.jsonl`), records.map(record => JSON.stringify(record)).join('\n') + '\n{"type":')
+    const loaded = await loadDesktopSession(workspace, sessionId)
+    assert.equal(process.cwd(), originalCwd)
+    assert.ok(!loaded.messages.some(message => message.content === 'old branch'))
+    assert.equal(loaded.messages[0].images.length, 1)
+    assert.equal(loaded.messages.find(message => message.role === 'tool').result, 'contents')
+    assert.equal(loaded.messages.at(-1).content, 'latest answer')
+    await assert.rejects(loadDesktopSession(configDir, sessionId), /找不到/)
+  } finally {
+    if (previous === undefined) delete process.env.Efrex_CONFIG_DIR
+    else process.env.Efrex_CONFIG_DIR = previous
+    rmSync(configDir, { recursive: true, force: true })
+  }
+})

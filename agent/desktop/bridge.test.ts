@@ -2,7 +2,9 @@ import { expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { sendAgent, startAgent, commandAgent, stopAgent } from '../../desktop-agent.js'
+import { SessionProcessManager } from '../../desktop/session-manager.js'
+import { loadDesktopSession } from '../../dist/agent-host.mjs'
+import { randomUUID } from 'node:crypto'
 
 test('Electron bridge starts the core worker and forwards events', async () => {
   const configDir = mkdtempSync(path.join(tmpdir(), 'efrex-bridge-test-'))
@@ -28,50 +30,34 @@ test('Electron bridge starts the core worker and forwards events', async () => {
   const previous = process.env.Efrex_CONFIG_DIR
   process.env.Efrex_CONFIG_DIR = configDir
   const events: any[] = []
-  let finish: (event: any) => void
-  const completed = new Promise<any>(resolve => { finish = resolve })
-  let finishResume: (event: any) => void
-  const resumed = new Promise<any>(resolve => { finishResume = resolve })
-  let finishSecond: (event: any) => void
-  const secondCompleted = new Promise<any>(resolve => { finishSecond = resolve })
-  let doneCount = 0
-  const webContents = {
-    id: 123456,
-    isDestroyed: () => false,
-    once: () => {},
-    send: (_channel: string, event: any) => {
-      events.push(event)
-      if (event.type === 'done') {
-        doneCount++
-        if (doneCount === 2) finishSecond(event)
-      }
-      if (event.type === 'done' || event.type === 'error' || event.type === 'exit') finish(event)
-      if (event.type === 'resumed') finishResume(event)
+  const manager = new SessionProcessManager({ loadHistory: session => loadDesktopSession(session.workspace, session.id) })
+  manager.subscribe(envelope => events.push({ ...envelope.event, sessionKey: envelope.sessionKey }))
+  const waitFor = async (key: string, type: string, after = 0) => {
+    const deadline = Date.now() + 10000
+    while (Date.now() < deadline) {
+      const event = events.slice(after).find(event => event.sessionKey === key && (event.type === type || event.type === 'error' || event.type === 'exit'))
+      if (event) { expect(event.type).toBe(type); return event }
+      await Bun.sleep(20)
     }
+    throw new Error(`Timeout: ${JSON.stringify(events.filter(event => ['error', 'exit'].includes(event.type)))}`)
   }
   try {
-    await sendAgent(webContents, 'Say hello', process.cwd())
-    const result = await Promise.race([completed, Bun.sleep(10000).then(() => { throw new Error('bridge timeout') })])
-    expect(result.type).toBe('done')
+    const first = manager.create(process.cwd())
+    await manager.send(first.sessionKey, { text: 'Say hello', submissionId: randomUUID() })
+    await waitFor(first.sessionKey, 'done')
     expect(events.some(event => event.type === 'event' && event.event?.type === 'assistant')).toBe(true)
-    expect(events.some(event => event.type === 'sessions' && event.sessions.length > 0)).toBe(true)
-    expect(events.filter(event => event.type === 'sessions').at(-1).sessions.some((session: any) => session.title.includes('Say hello'))).toBe(true)
-    commandAgent(webContents.id, 'resume')
-    const restored = await Promise.race([resumed, Bun.sleep(10000).then(() => { throw new Error(`resume timeout: ${JSON.stringify(events.filter(event => event.type === 'error' || event.type === 'resumed'))}`) })])
+    expect(first.id).toBe(events.find(event => event.type === 'session_active').id)
+    const restored = await loadDesktopSession(first.workspace, first.id)
     expect(restored.messages.some((message: any) => message.role === 'assistant' && message.content.includes('Bridge works'))).toBe(true)
-    const beforeSwitch = events.length
-    const switched = await startAgent(webContents, configDir)
-    expect(switched.workspace).toBe(configDir)
-    await sendAgent(webContents, '/desktop-test abc', undefined, [attachmentPath, imagePath])
-    const secondResult = await Promise.race([secondCompleted, Bun.sleep(10000).then(() => { throw new Error('workspace switch timeout') })])
-    expect(secondResult.type).toBe('done')
-    expect(events.slice(beforeSwitch).some(event => event.type === 'sessions' && event.sessions.length === 0)).toBe(true)
+    const second = manager.create(configDir)
+    await manager.send(second.sessionKey, { text: '/desktop-test abc', attachments: [attachmentPath, imagePath], submissionId: randomUUID() })
+    await waitFor(second.sessionKey, 'done')
     expect(events.some(event => event.type === 'command' && event.name === 'desktop-test')).toBe(true)
     expect(requests.at(-1)).toContain('Skill expansion marker abc')
     expect(requests.at(-1)).toContain('Selected file marker')
     expect(requests.at(-1)).toContain('data:image/png;base64,')
   } finally {
-    await stopAgent(webContents.id)
+    await manager.shutdown()
     server.stop()
     if (previous === undefined) delete process.env.Efrex_CONFIG_DIR
     else process.env.Efrex_CONFIG_DIR = previous

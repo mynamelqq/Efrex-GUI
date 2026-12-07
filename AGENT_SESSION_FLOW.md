@@ -1,3 +1,48 @@
+# 多进程会话接入（2026-12-05 已实施）
+
+桌面层现在采用「每个活动会话一个 worker、发送时按需启动」。下面旧章节保留为改造前的分析与设计依据；实际行为以本节及代码为准。
+
+## 当前调用链
+
+```text
+Vue useSessionStore（每会话消息、任务、草稿、授权和滚动位置）
+  ↕ preload.cjs：显式 sessionKey / runId 的 IPC
+Electron SessionProcessManager（应用级会话注册表、消息投影和 FIFO 调度）
+  ↕ worker-transport：ready + initialize 确认 + send 确认
+独立 worker（固定 UUID、Agent runtime、工具与 transcript）
+```
+
+- `desktop/session-manager.js`：最多 4 个子进程；starting/running/waiting 均占名额，其余任务排队。完成释放活动名额，空闲进程保留 60 秒；队列需要名额时优先回收空闲进程。启动中取消不会继续发送。
+- `desktop/worker-transport.js`：开发态 Bun / 打包态 worker 启动、JSON Lines 确认、超时与 Windows 进程树清理。
+- `src/session-state.js`：主进程和 renderer 共用的纯事件 reducer；envelope 为 `{ sessionKey, runId, seq, event }`。重复序号和旧轮次事件被丢弃。
+- `src/composables/useSessionStore.js`：viewed session 与后台执行分开；草稿、附件、授权、问题、任务和滚动状态按会话维护。异步附件读取绑定发起时的会话。
+- `agent/src/utils/sessionHistory.ts` / `desktopMessages.ts`：经 `host-api.ts` 提供 Node 兼容的只读历史加载和消息投影。浏览历史不启动 worker、不调用 runtime resume；继续发送时才恢复专属 worker，等待恢复确认后再发送。
+
+## 桌面接口
+
+`window.agent` 提供 `create({workspace})`、`load({sessionKey})`、`snapshot()`、`send({sessionKey,submissionId,text,attachments,images,rawDraft})`、`cancel({sessionKey,runId})`、`permission/answer({sessionKey,runId,id,...})`、`setPermissionMode({sessionKey,mode})` 和 `saveDraft({key,draft})`。
+
+新会话 UUID 在发送前分配，worker 通过启动环境绑定相同 UUID；一进程只服务一个会话。`submissionId` 去重，`runId` 区分轮次。`send` 返回表示已接受并启动或排队，不表示完成。`/clear`、`/reset`、`/new` 转桌面新建；`/resume`、`/continue` 转桌面导航，旧 worker 不改变身份。
+
+## 后台与恢复
+
+- 关闭窗口隐藏到托盘；切换项目、会话、最小化和隐藏不终止任务。托盘提供打开与退出；未聚焦时任务完成/等待输入会通知，点击定位对应会话。
+- 主进程保留消息投影与待处理请求，renderer 重载通过快照和序号重连。窗口销毁不清理 worker。
+- 明确退出时保存草稿、请求取消与 transcript 刷盘，最多等待 5 秒，再清理子进程树。重启后的活动任务标为中断，不自动执行工具或模型请求；旧排队输入恢复成草稿。
+- `userData/session-state/sessions.json` 保存版本化草稿、元数据和恢复信息，以临时文件原子替换。图片缓存位于相邻 `draft-images/`，JSON 只存资源 ID；退出时清理无引用资源。
+- 外部文件重启/重载后显示「需重新选择」，沿用文件选择器授权；应用缓存的粘贴图片可直接恢复。附件缺失不会静默丢弃。
+- 并发会话共用项目文件；不自动创建 worktree。任务列表默认使用固定会话 UUID，避免进程间共用任务目录。
+
+## 验证入口
+
+- `npm run test:sessions`：并发上限、FIFO、重复提交、启动取消、旧轮次回复、消息/草稿隔离、图片缓存和恢复。
+- `npm run test:host`：Node host 边界、历史和设置。
+- `npm run test:electron`：临时 profile + localhost 模型，验证 4 并发/第 5 个排队、隐藏运行、导航、renderer 重载，以及进程重启后文字/图片草稿与附件授权恢复。
+- `npm run agent:test`：真实 runtime 的桥接、跨项目、恢复续聊和原有工具回归。当前工具池部分工具被注释，依赖这些工具的旧用例需按工具配置解释，不为通过测试改变工具池。
+- `npm run build` / `npm run agent:compile`：生产 renderer / host 与打包 worker。
+
+---
+
 # 会话输入到 Agent 运行：文件与调用链
 
 本文依据当前工作区代码整理，重点是 Electron 与 Vue 的桌面接入层。`agent/` 内部只列必要入口，不展开终端项目的实现。
@@ -43,7 +88,7 @@ agent/desktop/worker.ts（Bun / 编译后的独立进程）
 5. worker 准备附件和用户输入，调用 Agent 查询循环；通过 stdout 发出 `event`、`permission_request`、`question_request`、`sessions`、`done`、`cancelled`、`error` 等事件。
 6. `desktop-agent.js` 转发为 `agent:event`；`App.vue` 的单个 `onEvent` 回调更新当前 `messages`，由 `conversation.js` 解释流式内容和工具状态。结束事件把 `busy` 清零，并刷新历史列表。
 
-附件在 worker 中按类型处理：较小的图片编码为图像块，较小的文本文件直接加入提示词，其他文件仅传路径供工具读取。会话列表由 worker 读取记录；全局历史通过单独的 `--history` 子进程取得。
+附件在 worker 中按类型处理：较小的图片编码为图像块，较小的文本文件直接加入提示词，其他文件仅传路径供工具读取。当前工作区的会话列表由 worker 读取记录；全局历史由 Electron 主进程通过 `agent-host.mjs` 直接读取。
 
 ## 当前切换会话为何受阻
 
@@ -67,7 +112,7 @@ agent/desktop/worker.ts（Bun / 编译后的独立进程）
 
 ## 多会话同时交互：目标架构
 
-**建议每个正在运行或等待输入的会话使用一个独立 worker 子进程，并在真正发送时按需启动。** 当前 worker 的 `cwd`、Agent 状态、消息数组、取消控制器、设置和 MCP 客户端均为进程内单例。把多个并发会话塞进同一个 worker，必须重构这些全局状态及其依赖；按会话隔离进程更符合现有实现。无需让所有历史会话常驻：只读浏览从磁盘加载，空闲 worker 可在保存完毕后退出，下次发送时恢复。
+**建议每个正在运行或等待输入的会话使用一个独立 worker 子进程，并在真正发送时按需启动。** “SessionProcessManager”只是 Electron 主进程中的进程注册表，并不表示把多个 Agent 会话放进同一个 worker。当前 worker 的 `cwd`、Agent 状态、消息数组、取消控制器、设置和 MCP 客户端均为进程内单例。把多个并发会话塞进同一个 worker，必须重构这些全局状态及其依赖；按会话隔离进程更符合现有实现。无需让所有历史会话常驻：只读浏览从磁盘加载，空闲 worker 可在保存完毕后退出，下次发送时恢复。
 
 ```text
 renderer：SessionStore
@@ -100,7 +145,7 @@ worker：单会话 Agent 状态 + JSONL transcript
 
 ### 按需启动与进程复用
 
-当前预启动点在 `App.vue` 的 `switchWorkspace()`：选择或恢复最近工作目录后调用 `window.agent.start()`。`index.js` 的 `agent:start` 会调用 `desktop-agent.js` 的 `startAgent()`；后者按窗口仅保留一个 worker，换工作目录就停止旧进程。`agent:resume` 和 `agent:settings:read/save` 目前也会触发 `startAgent()`。这些入口需要一起调整，才能真正做到只在运行时启动。
+当前预启动点在 `App.vue` 的 `switchWorkspace()`：选择或恢复最近工作目录后调用 `window.agent.start()`。`index.js` 的 `agent:start` 会调用 `desktop-agent.js` 的 `startAgent()`；后者按窗口仅保留一个 worker，换工作目录就停止旧进程。`agent:resume` 目前也会触发 `startAgent()`；设置读取和保存已改为主进程直接调用 `agent-host.mjs`。这些入口需要一起调整，才能真正做到只在运行时启动。
 
 - 选择项目、切换项目、新建任务和点击历史会话只更新界面状态并读取元数据/消息；都不启动或重启长期运行的 Agent worker。读取连接设置改为主进程的轻量只读路径，避免打开设置意外启动 worker。现有 `--history` 短命子进程可暂留，它不是常驻 Agent worker，后续可替换为主进程读取。
 - 首次点击发送时，主进程按 `sessionKey` 查找 worker；没有则启动，等待 `ready`，历史会话先恢复内部状态，再写入本轮 `send`。`send` 与 `resume` 的顺序须由主进程串行保证，不能只把两个命令连续写入 stdin 后假设恢复已完成。冷启动期间仅该会话显示“启动中”，其他会话照常交互。

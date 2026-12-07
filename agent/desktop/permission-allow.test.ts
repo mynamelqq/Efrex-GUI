@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { sendAgent, commandAgent, stopAgent } from '../../desktop-agent.js'
+import { sendAgent, commandAgent, stopAgent } from './test-client.ts'
 
 test('approved desktop tool call executes through the CLI tool pipeline', async () => {
   const configDir = mkdtempSync(path.join(tmpdir(), 'efrex-permission-allow-test-'))

@@ -156,7 +156,7 @@ export const restoreConversation = (flat, now = Date.now()) => {
     if ((item.role === 'user' || item.role === 'assistant') && item.content && !cleanMessageText(item.content) && !item.reasoning) continue
     if (item.role === 'user') {
       if (assistant) { finishAssistant(assistant, 'done', now); assistant = null }
-      result.push({ role: 'user', content: item.content || '', attachments: item.attachments || [] })
+      result.push({ role: 'user', content: item.content || '', attachments: item.attachments || [], images: item.images || [] })
       continue
     }
     if (!assistant) { assistant = createAssistant(now); result.push(assistant) }

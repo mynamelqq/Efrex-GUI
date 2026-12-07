@@ -39,7 +39,7 @@ import {
 } from '../../utils/pdfUtils'
 import { getErrnoCode } from '../../utils/errors'
 import { getFileModificationTimeAsync } from '../../utils/file'
-import { LOG_PATHS } from '../../utils/logPaths'
+import { LOG_PATHS } from '../../../../logPaths'
 import { logError } from '../../utils/log'
 import { userFacingName, getToolUseSummary } from './UI'
 import { getDefaultFileReadingLimits } from './limits'
