@@ -30,22 +30,24 @@ test('CLI events and restored transcript use the same hierarchy', () => {
   applyAgentEvent(assistant, { type: 'event', event: { type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: '分析' } } } }, 1100)
   applyAgentEvent(assistant, { type: 'event', event: { type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: '查看中' } } } }, 1200)
   applyAgentEvent(assistant, { type: 'event', event: { type: 'assistant', message: { content: [{ type: 'text', text: '查看中' }, { type: 'tool_use', id: 'read-1', name: 'Read', input: { file_path: 'a.ts' } }] } } }, 1300)
-  applyAgentEvent(assistant, { type: 'event', event: { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'read-1', content: 'result' }] } } }, 1400)
+  applyAgentEvent(assistant, { type: 'event', event: { type: 'user', toolUseResult: { type: 'update', filePath: 'a.ts', structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-a', '+b'] }] }, message: { content: [{ type: 'tool_result', tool_use_id: 'read-1', content: 'result' }] } } }, 1400)
   applyAgentEvent(assistant, { type: 'event', event: { type: 'stream_event', event: { type: 'message_start' } } }, 1500)
   applyAgentEvent(assistant, { type: 'event', event: { type: 'assistant', message: { content: [{ type: 'text', text: '答案' }] } } }, 1600)
   finishAssistant(assistant, 'done', 1700)
   assert.equal(assistant.steps[0].content, '查看中')
   assert.equal(assistant.steps[0].tools[0].result, 'result')
+  assert.equal(assistant.steps[0].tools[0].toolUseResult.type, 'update')
   assert.equal(assistant.content, '答案')
 
   const restored = restoreConversation([
     { role: 'user', content: '任务' },
     { role: 'assistant', content: '查看中', reasoning: '分析' },
-    { role: 'tool', id: 'read-1', name: 'Read', input: { file_path: 'a.ts' }, result: 'result', status: 'done' },
+    { role: 'tool', id: 'read-1', name: 'Read', input: { file_path: 'a.ts' }, result: 'result', toolUseResult: { type: 'create', filePath: 'a.ts', structuredPatch: [] }, status: 'done' },
     { role: 'assistant', content: '答案' }
   ], 1700)
   assert.equal(restored.length, 2)
   assert.equal(restored[1].steps[0].tools[0].result, 'result')
+  assert.equal(restored[1].steps[0].tools[0].toolUseResult.type, 'create')
   assert.equal(restored[1].steps[0].reasoning, '分析')
   assert.equal(restored[1].content, '答案')
 })

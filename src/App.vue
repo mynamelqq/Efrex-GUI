@@ -116,6 +116,7 @@
                       正在读取附件<span class="loading-dots">···</span>
                     </div>
                     <MarkdownMessage v-if="message.content" :text="message.content" />
+                    <ChangedFilesSummary :message="message" />
                     <div v-if="message.status === 'error' && !message.content" class="assistant-status">
                       本轮执行失败，已保留记录。
                     </div>
@@ -270,6 +271,7 @@ import HeroSection from './components/HeroSection.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import ToolPermissionCard from './components/ToolPermissionCard.vue'
 import MarkdownMessage from './components/MarkdownMessage.vue'
+import ChangedFilesSummary from './components/ChangedFilesSummary.vue'
 import AgentRun from './components/AgentRun.vue'
 import ChatComposer from './components/ChatComposer.vue'
 import ImageLightbox from './components/ImageLightbox.vue'

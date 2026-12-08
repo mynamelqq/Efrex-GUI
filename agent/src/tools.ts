@@ -20,13 +20,9 @@ import { WebScrapeTool } from './tools/WebScrapeTool/WebScrapeTool'
 export function getAllBaseTools():Tools{
     return [
         // BashTool,
-        // PowerShellTool,
-        GlobTool,
-        GrepTool,
-        FileEditTool,
-        FileReadTool,
-        FileWriteTool,
-        // WebSearchTool,WebScrapeTool,
+        PowerShellTool,
+        // GlobTool,GrepTool,FileEditTool,FileReadTool,FileWriteTool,
+        WebSearchTool,WebScrapeTool,
 
       // AskUserQuestionTool,
       // ...(isTodoV2Enabled()

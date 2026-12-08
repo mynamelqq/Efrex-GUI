@@ -134,14 +134,45 @@ export async function loadDesktopSession(workspace: string, sessionId: string) {
     const last = [...indexed.values()].findLast(record => record.type === 'user' || record.type === 'assistant')
     if (last?.uuid && records.some(record => 'parentUuid' in record)) {
       const chain: any[] = []
-      const seen = new Set()
+      const seen = new Set<string>()
       let cursor = last
       while (cursor && !seen.has(cursor.uuid)) {
         seen.add(cursor.uuid)
         chain.push(cursor)
         cursor = indexed.get(cursor.parentUuid)
       }
-      selected = chain.reverse()
+      const activeChain = chain.reverse()
+
+      // Multiple tool_result user records from the same assistant turn share the
+      // same parentUuid; re-attach sibling tool_result records for active tool_use blocks.
+      const siblingsByToolUseId = new Map<string, any>()
+      for (const record of indexed.values()) {
+        if (record.type !== 'user' || !Array.isArray(record.message?.content)) continue
+        for (const block of record.message.content) {
+          if (block?.type === 'tool_result' && block.tool_use_id) {
+            siblingsByToolUseId.set(block.tool_use_id, record)
+          }
+        }
+      }
+
+      const expanded: any[] = []
+      const emitted = new Set<string>()
+      for (const record of activeChain) {
+        if (emitted.has(record.uuid)) continue
+        emitted.add(record.uuid)
+        expanded.push(record)
+        if (record.type === 'assistant' && Array.isArray(record.message?.content)) {
+          for (const block of record.message.content) {
+            if (block?.type !== 'tool_use' || !block.id) continue
+            const sibling = siblingsByToolUseId.get(block.id)
+            if (sibling && !emitted.has(sibling.uuid)) {
+              emitted.add(sibling.uuid)
+              expanded.push(sibling)
+            }
+          }
+        }
+      }
+      selected = expanded
     }
     return { messages: projectDesktopMessages(selected), permissionMode }
   }

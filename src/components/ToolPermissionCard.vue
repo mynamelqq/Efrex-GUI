@@ -13,6 +13,18 @@
       <div class="permission-web-site"><Icon name="laptop" /><span>{{ webHost }}</span></div>
       <p class="permission-web-url">{{ parsedInput?.url || '' }}</p>
     </div>
+    <div v-else-if="isFileDiff" class="permission-diff">
+      <div v-if="diffFilePath" class="permission-diff-path">
+        <Icon name="file" />
+        <code class="permission-diff-path-text">{{ diffFilePath }}</code>
+        <span v-if="isFileEdit && parsedInput?.replace_all" class="permission-diff-tag">全部替换</span>
+        <span v-if="diffStats.additions || diffStats.removals" class="permission-diff-stats">
+          <span v-if="diffStats.additions" class="is-added">+{{ diffStats.additions }}</span>
+          <span v-if="diffStats.removals" class="is-removed">-{{ diffStats.removals }}</span>
+        </span>
+      </div>
+      <StructuredDiff :hunks="diffHunks" :file-path="diffFilePath" :max-lines="40" />
+    </div>
     <div v-else-if="visibleInput !== null" class="permission-input">
       <pre>{{ visibleInput }}</pre>
     </div>
@@ -27,6 +39,8 @@
 <script setup>
 import { computed } from 'vue'
 import Icon from './Icon.vue'
+import StructuredDiff from './StructuredDiff.vue'
+import { createAddedFilePatch, createReplacePatch, summarizeHunks } from '../utils/structuredDiff.js'
 
 const props = defineProps({
   permission: { type: Object, required: true }
@@ -38,6 +52,8 @@ const toolName = computed(() => String(props.permission.tool || '工具'))
 const normalizedName = computed(() => toolName.value.toLowerCase().replace(/[^a-z]/g, ''))
 const isWebSearch = computed(() => /websearch$/.test(normalizedName.value))
 const isWebFetch = computed(() => /web(scrape|fetch)$/.test(normalizedName.value))
+const isFileEdit = computed(() => /^(file)?edit(tool)?$/.test(normalizedName.value))
+const isFileWrite = computed(() => /^(file)?write(tool)?$/.test(normalizedName.value))
 const toolTitle = computed(() => {
   if (isWebSearch.value) return '允许搜索网页？'
   if (isWebFetch.value) return '允许读取网页？'
@@ -68,6 +84,34 @@ const parsedInput = computed(() => {
     return input
   }
 })
+const isFileDiff = computed(() => (
+  (isFileEdit.value || isFileWrite.value)
+  && parsedInput.value
+  && typeof parsedInput.value === 'object'
+))
+const diffFilePath = computed(() => (
+  isFileDiff.value
+    ? (parsedInput.value.file_path || parsedInput.value.path || parsedInput.value.fileName || '')
+    : ''
+))
+const diffHunks = computed(() => {
+  if (!isFileDiff.value) return []
+  const input = parsedInput.value
+  if (isFileWrite.value) {
+    if (typeof input.content !== 'string') return []
+    const patch = createAddedFilePatch(input.content)
+    return patch.lines.length > 0 ? [patch] : []
+  }
+  if (input.old_string === '' && typeof input.new_string === 'string') {
+    const patch = createAddedFilePatch(input.new_string)
+    return patch.lines.length > 0 ? [patch] : []
+  }
+  if (input.old_string != null || input.new_string != null) {
+    return createReplacePatch(input.old_string || '', input.new_string || '', diffFilePath.value)
+  }
+  return []
+})
+const diffStats = computed(() => summarizeHunks(diffHunks.value))
 const command = computed(() => {
   const input = parsedInput.value
   return input && typeof input === 'object' ? input.command : null
@@ -215,6 +259,70 @@ h3 {
 
 .permission-input {
   min-width: 0;
+}
+
+/* 文件编辑/写入权限确认的 Diff 预览区域 */
+.permission-diff {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.permission-diff-path {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 2px;
+  color: #606773;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.permission-diff-path :deep(.icon) {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: #858c96;
+}
+
+.permission-diff-path-text {
+  min-width: 0;
+  flex: 1;
+  font-family: var(--font-mono);
+}
+
+.permission-diff-tag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #eceef1;
+  color: #5b6370;
+  font-size: 11px;
+}
+
+.permission-diff-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.permission-diff-stats .is-added {
+  color: #2e8b57;
+  font-weight: 600;
+}
+
+.permission-diff-stats .is-removed {
+  color: #d05252;
+  font-weight: 600;
+}
+
+.permission-diff :deep(.structured-diff-scroll) {
+  max-height: 220px;
 }
 
 .permission-input pre {

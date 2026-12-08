@@ -122,8 +122,8 @@ svg {
   align-items: center;
   justify-content: space-between;
   flex: none;
-  height: 38px;
-  padding-left: 10px;
+  height: 44px;
+  padding-left: 12px;
   background: var(--shell-bg);
   -webkit-app-region: drag;
   user-select: none;
@@ -132,7 +132,7 @@ svg {
 .window-bar-left {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   -webkit-app-region: no-drag;
 }
 
@@ -146,9 +146,9 @@ svg {
 .window-nav-btn {
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
-  padding: 5px;
+  width: 30px;
+  height: 30px;
+  padding: 6px;
   border-radius: 7px;
   background: transparent;
   color: var(--muted);
@@ -176,12 +176,12 @@ svg {
 }
 
 .top-menu-trigger {
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 7px;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 450;
   transition: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
 }
@@ -197,7 +197,7 @@ svg {
   top: calc(100% + 4px);
   left: 0;
   z-index: 50;
-  min-width: 196px;
+  min-width: 204px;
   padding: 5px;
   border: 1px solid var(--line-strong);
   border-radius: 10px;
@@ -211,12 +211,12 @@ svg {
   justify-content: space-between;
   gap: 16px;
   width: 100%;
-  height: 30px;
+  height: 34px;
   padding: 0 10px;
   border-radius: 6px;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: 13.5px;
   text-align: left;
   transition: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
 }
@@ -279,10 +279,10 @@ svg {
 .window-bar-toggle {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   padding: 6px;
-  border-radius: 7px;
+  border-radius: 8px;
   background: transparent;
   color: var(--muted);
   transition: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
@@ -309,9 +309,9 @@ svg {
 .window-btn {
   display: grid;
   place-items: center;
-  width: 44px;
+  width: 48px;
   height: 100%;
-  padding: 12px 15px;
+  padding: 14px 16px;
   background: transparent;
   color: #52525b;
   transition: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
@@ -348,9 +348,9 @@ svg {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
-  width: 48px;
-  padding: 8px 7px 14px;
+  gap: 8px;
+  width: 54px;
+  padding: 10px 8px 16px;
   border-right: 1px solid rgba(0, 0, 0, 0.05);
 }
 
@@ -358,10 +358,10 @@ svg {
   position: relative;
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
-  padding: 8px;
-  border-radius: 9px;
+  width: 38px;
+  height: 38px;
+  padding: 9px;
+  border-radius: 10px;
   background: transparent;
   color: #6b7280;
   transition: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
@@ -383,14 +383,14 @@ svg {
 }
 
 .rail-button .icon {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
 }
 
 .rail-status-dot {
   position: absolute;
-  top: 5px;
-  right: 5px;
+  top: 6px;
+  right: 6px;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -404,13 +404,13 @@ svg {
 .rail-avatar {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   margin-top: 4px;
   border-radius: 50%;
   background: #b59966;
   color: #ffffff;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 650;
   user-select: none;
 }
@@ -418,10 +418,10 @@ svg {
 .sidebar-body {
   display: flex;
   flex-direction: column;
-  width: 280px;
+  width: 292px;
   min-width: 0;
   min-height: 0;
-  padding: 8px 10px 14px;
+  padding: 10px 12px 16px;
 }
 
 .sidebar-heading {
@@ -429,20 +429,20 @@ svg {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  height: 32px;
+  height: 36px;
   padding: 0 4px 0 8px;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
 }
 
 .sidebar-brand {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   min-width: 0;
 }
 
 .sidebar-title {
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--text);
@@ -451,8 +451,8 @@ svg {
 .sidebar-title-mark {
   display: grid;
   place-items: center;
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   color: var(--soft);
 }
 
@@ -465,10 +465,10 @@ svg {
 .sidebar-icon-btn {
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
-  padding: 5px;
-  border-radius: 7px;
+  width: 30px;
+  height: 30px;
+  padding: 6px;
+  border-radius: 8px;
   background: transparent;
   color: var(--muted);
   transition: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
@@ -490,18 +490,19 @@ svg {
 }
 
 .sidebar-search {
-  padding: 0 4px 8px;
+  padding: 0 4px 10px;
 }
 
 .sidebar-search input {
   width: 100%;
-  height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--line-strong);
+  height: 34px;
+  padding: 0 11px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
   border-radius: 8px;
   background: var(--surface);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
   color: var(--text);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .sidebar-search input::placeholder {
@@ -511,16 +512,16 @@ svg {
 .new-task {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   width: 100%;
-  height: 32px;
+  height: 36px;
   margin-bottom: 14px;
-  padding: 0 8px;
-  border-radius: 7px;
+  padding: 0 9px;
+  border-radius: 8px;
   background: transparent;
   color: var(--text);
-  font-size: 13px;
-  font-weight: 450;
+  font-size: 14px;
+  font-weight: 500;
   text-align: left;
   transition: background var(--duration-fast) var(--ease);
 }
@@ -535,48 +536,76 @@ svg {
 }
 
 .new-task .icon {
-  width: 15px;
-  height: 15px;
+  width: 17px;
+  height: 17px;
   color: #52525b;
 }
 
+/* 侧边栏项目与任务滚动区：滚动条贴合右边界，内容保持对齐 */
 .sidebar-section {
   flex: 1;
   min-height: 0;
+  margin-right: -12px;
+  padding-right: 8px;
   overflow-y: auto;
   overflow-x: hidden;
-  padding-right: 2px;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.sidebar-section::-webkit-scrollbar {
+  width: 6px;
+}
+
+.sidebar-section::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar-section::-webkit-scrollbar-thumb {
+  border-top: 2px solid transparent;
+  border-right: 1px solid transparent;
+  border-bottom: 2px solid transparent;
+  border-left: 2px solid transparent;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.14);
+  background-clip: content-box;
+}
+
+.sidebar-section::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 23, 42, 0.26);
+  background-clip: content-box;
 }
 
 .sidebar-section-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 8px 6px;
+  padding: 2px 8px 6px;
 }
 
 .sidebar-label {
   color: var(--soft);
-  font-size: 12px;
-  font-weight: 400;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
 }
 
 .sidebar-project {
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 
 .project-link {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   width: 100%;
-  height: 30px;
-  padding: 0 8px;
+  height: 34px;
+  padding: 0 9px;
   border-radius: 8px;
   background: transparent;
-  color: var(--text-secondary);
-  font-size: 13.5px;
-  font-weight: 400;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
   text-align: left;
   transition: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
 }
@@ -588,8 +617,8 @@ svg {
 }
 
 .project-link .icon {
-  width: 15px;
-  height: 15px;
+  width: 17px;
+  height: 17px;
   flex: none;
   color: var(--muted);
   stroke-width: 1.55;
@@ -604,8 +633,8 @@ svg {
 }
 
 .project-link .project-pin-icon {
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
   margin-left: auto;
   color: var(--soft);
   stroke-width: 1.6;
@@ -780,23 +809,27 @@ svg {
   transform: translateY(3px) scale(0.985);
 }
 
+/* 项目下属任务列表：细引导线增强层级感 */
 .sidebar-sessions {
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  padding: 2px 0 4px 23px;
+  gap: 2px;
+  margin-left: 16px;
+  padding: 3px 0 4px 11px;
+  border-left: 1px solid rgba(15, 23, 42, 0.06);
 }
 
 .recent-link {
   display: flex;
   align-items: center;
+  gap: 6px;
   width: 100%;
-  height: 30px;
-  padding: 0 8px;
+  height: 34px;
+  padding: 0 10px;
   border-radius: 8px;
   background: transparent;
-  color: var(--text-secondary);
-  font-size: 13.5px;
+  color: #4b5563;
+  font-size: 13.8px;
   font-weight: 400;
   text-align: left;
   transition: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
@@ -808,9 +841,9 @@ svg {
 }
 
 .recent-link.is-active {
-  background: var(--surface-hover);
+  background: #e9eaed;
   color: var(--text);
-  font-weight: 400;
+  font-weight: 500;
 }
 
 .recent-link:disabled {
@@ -829,8 +862,8 @@ svg {
 
 .sidebar-show-more {
   width: 100%;
-  height: 28px;
-  padding: 0 8px;
+  height: 30px;
+  padding: 0 10px;
   border-radius: 8px;
   background: transparent;
   color: var(--soft);
@@ -846,9 +879,9 @@ svg {
 }
 
 .sidebar-empty {
-  padding: 6px 8px;
+  padding: 6px 9px;
   color: var(--soft);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 /* Main white canvas sheet */
@@ -2008,6 +2041,7 @@ svg {
 }
 
 /* Assistant Markdown */
+/* Markdown 正文排版：宽松呼吸感与浅色极简层次 */
 .markdown-content {
   white-space: normal;
   min-width: 0;
@@ -2015,7 +2049,7 @@ svg {
   font-family: var(--font-sans);
   font-size: 14px;
   font-weight: 400;
-  line-height: 1.48;
+  line-height: 1.72;
   letter-spacing: -0.005em;
   user-select: text;
 }
@@ -2034,7 +2068,7 @@ svg {
 }
 
 .markdown-content p {
-  margin: 0 0 6px;
+  margin: 0 0 10px;
 }
 
 .markdown-content strong,
@@ -2047,18 +2081,19 @@ svg {
 .markdown-content h2,
 .markdown-content h3,
 .markdown-content h4 {
-  margin: 10px 0 4px;
+  margin: 16px 0 8px;
+  color: var(--text);
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.35;
   letter-spacing: -0.02em;
 }
 
 .markdown-content h1 {
-  font-size: 20px;
+  font-size: 19px;
 }
 
 .markdown-content h2 {
-  font-size: 17px;
+  font-size: 16.5px;
 }
 
 .markdown-content h3 {
@@ -2066,31 +2101,37 @@ svg {
 }
 
 .markdown-content h4 {
-  font-size: 13px;
+  font-size: 13.5px;
 }
 
 .markdown-content ul,
 .markdown-content ol {
-  margin: 0 0 6px;
-  padding-left: 18px;
+  margin: 0 0 10px;
+  padding-left: 20px;
 }
 
 .markdown-content li {
   padding-left: 2px;
 }
 
+.markdown-content li::marker {
+  color: var(--soft);
+}
+
 .markdown-content li + li {
-  margin-top: 1px;
+  margin-top: 4px;
 }
 
 .markdown-content li > p {
-  margin-bottom: 2px;
+  margin-bottom: 4px;
 }
 
 .markdown-content blockquote {
-  margin: 6px 0;
-  padding: 1px 0 1px 10px;
-  border-left: 2px solid #d8d9dc;
+  margin: 10px 0;
+  padding: 6px 12px;
+  border-left: 2.5px solid #d4d8df;
+  border-radius: 0 6px 6px 0;
+  background: #fafafb;
   color: var(--text-secondary);
 }
 
@@ -2102,28 +2143,105 @@ svg {
 }
 
 .markdown-content :not(pre) > code {
-  padding: 2px 5px;
-  border-radius: 4px;
+  padding: 2px 6px;
+  border-radius: 5px;
   background-color: var(--code-bg);
   color: var(--text);
-  font-size: 0.9em;
+  font-size: 0.88em;
+}
+
+/* 代码块卡片：带语言栏、一键复制与柔和滚动条 */
+.markdown-content .md-code-block {
+  margin: 10px 0;
+  overflow: hidden;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  border-radius: 10px;
+  background: #fafafa;
+}
+
+.markdown-content .md-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px 5px 12px;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.05);
+  background: #f4f5f7;
+  user-select: none;
+}
+
+.markdown-content .md-code-lang {
+  color: var(--soft);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-transform: lowercase;
+}
+
+.markdown-content .md-code-copy {
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+  transition: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+}
+
+.markdown-content .md-code-copy:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.markdown-content .md-code-copy.is-copied {
+  color: #2e8b57;
 }
 
 .markdown-content pre {
   max-width: 100%;
-  margin: 6px 0;
-  padding: 8px 11px;
+  max-height: 360px;
+  margin: 10px 0;
+  padding: 10px 12px;
   overflow: auto;
+  overscroll-behavior: contain;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: #fafafa;
-  line-height: 1.45;
+  line-height: 1.6;
   white-space: pre;
+}
+
+.markdown-content .md-code-block pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: #fafafa;
+}
+
+.markdown-content pre::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+.markdown-content pre::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.markdown-content pre::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.14);
+  background-clip: content-box;
+}
+
+.markdown-content pre::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 23, 42, 0.28);
+  background-clip: content-box;
 }
 
 .markdown-content pre code {
   padding: 0;
   background: transparent;
+  color: #24292f;
 }
 
 .markdown-content a {
@@ -2139,7 +2257,7 @@ svg {
 
 .markdown-content hr {
   height: 1px;
-  margin: 10px 0;
+  margin: 14px 0;
   border: 0;
   background: var(--line);
 }
@@ -2147,21 +2265,22 @@ svg {
 .markdown-content table {
   display: block;
   max-width: 100%;
-  margin: 6px 0;
+  margin: 10px 0;
   overflow-x: auto;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .markdown-content th,
 .markdown-content td {
-  padding: 4px 7px;
+  padding: 6px 10px;
   border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
 }
 
 .markdown-content th {
+  background: #f7f7f8;
   font-weight: 600;
   color: var(--text-secondary);
 }
@@ -2458,8 +2577,12 @@ svg {
 }
 
 .agent-step-reasoning {
+  max-height: 260px;
   margin: 0 0 0 8px;
-  padding: 6px 0 6px 16px;
+  padding: 6px 8px 6px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   border-left: 1px solid var(--line);
   color: var(--text-secondary);
   font-size: 13px;
@@ -2469,11 +2592,52 @@ svg {
   user-select: text;
 }
 
+/* 思考过程区域常驻极简滚动条 */
+.agent-step-reasoning::-webkit-scrollbar {
+  width: 7px;
+}
+
+.agent-step-reasoning::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.agent-step-reasoning::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.14);
+  background-clip: content-box;
+}
+
+.agent-step-reasoning::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 23, 42, 0.28);
+  background-clip: content-box;
+}
+
+/* AgentRun 步骤过程说明文字：轻量克制，不抢最终回复视觉重心 */
 .agent-step-text {
-  margin: 2px 0;
-  color: #44484c;
-  font-size: 14px;
+  margin: 4px 0 6px;
+  padding: 2px 0;
+  color: #374151;
+  font-size: 13.5px;
   line-height: 1.7;
+}
+
+.agent-step-text p {
+  margin: 0 0 6px;
+}
+
+.agent-step-text h1,
+.agent-step-text h2,
+.agent-step-text h3,
+.agent-step-text h4 {
+  margin: 10px 0 4px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.agent-step-text ul,
+.agent-step-text ol {
+  margin: 0 0 6px;
 }
 
 .agent-step-pending {
@@ -3374,4 +3538,78 @@ svg {
     animation: none;
     stroke-dasharray: 24 54;
   }
+}
+
+/* 浅色极简语法高亮配色（适配白底与 Diff 绿/红底色） */
+.hljs-comment,
+.hljs-quote {
+  color: #7c8490;
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-meta-keyword,
+.hljs-doctag {
+  color: #9a348e;
+}
+
+.hljs-string,
+.hljs-regexp,
+.hljs-addition,
+.hljs-template-tag {
+  color: #116329;
+}
+
+.hljs-number,
+.hljs-literal,
+.hljs-constant,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-attr,
+.hljs-attribute,
+.hljs-property {
+  color: #0550ae;
+}
+
+.hljs-title,
+.hljs-title\.function_,
+.hljs-section {
+  color: #6639ba;
+}
+
+.hljs-built_in,
+.hljs-type,
+.hljs-title\.class_,
+.hljs-class {
+  color: #953800;
+}
+
+.hljs-name,
+.hljs-tag {
+  color: #116329;
+}
+
+.hljs-variable,
+.hljs-params,
+.hljs-template-variable {
+  color: #24292f;
+}
+
+.hljs-meta,
+.hljs-punctuation,
+.hljs-operator {
+  color: #57606a;
+}
+
+.hljs-deletion {
+  color: #b42318;
+}
+
+.hljs-emphasis {
+  font-style: italic;
+}
+
+.hljs-strong {
+  font-weight: 600;
 }

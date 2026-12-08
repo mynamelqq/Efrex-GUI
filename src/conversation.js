@@ -63,7 +63,7 @@ export const addTool = (assistant, value) => {
     assistant.currentStep.content += assistant.content
     assistant.content = ''
   }
-  const tool = { id, name: value.name || '工具调用', input: value.input, result: null, status: 'running', expanded: false }
+  const tool = { id, name: value.name || '工具调用', input: value.input, result: null, toolUseResult: null, status: 'running', expanded: false }
   assistant.currentStep.tools.push(tool)
   assistant.attachmentLoading = false
   return tool
@@ -78,10 +78,11 @@ export const findTool = (assistant, id) => {
   return null
 }
 
-export const setToolResult = (assistant, id, result, isError = false) => {
+export const setToolResult = (assistant, id, result, isError = false, toolUseResult) => {
   const tool = findTool(assistant, id)
   if (!tool) return false
   tool.result = typeof result === 'string' ? result : JSON.stringify(result ?? '')
+  if (toolUseResult !== undefined) tool.toolUseResult = toolUseResult
   tool.status = isError ? 'error' : 'done'
   return true
 }
@@ -121,7 +122,7 @@ export const applyAgentEvent = (assistant, payload, now = Date.now()) => {
   if (event.type === 'text') appendText(assistant, event.content || event.text || '')
   if (event.type === 'step_start') startStep(assistant, now)
   if (event.type === 'tool_call') addTool(assistant, { toolCallId: event.toolCallId, name: event.toolName, input: event.args })
-  if (event.type === 'tool_result') setToolResult(assistant, event.toolCallId, event.result, event.isError)
+  if (event.type === 'tool_result') setToolResult(assistant, event.toolCallId, event.result, event.isError, event.toolUseResult)
   if (event.type === 'stream_event') {
     const stream = event.event
     if (stream?.type === 'message_start' && assistant.currentStep.tools.length) startStep(assistant, now)
@@ -144,7 +145,7 @@ export const applyAgentEvent = (assistant, payload, now = Date.now()) => {
   }
   if (event.type === 'user' && Array.isArray(event.message?.content)) {
     for (const block of event.message.content.filter(block => block.type === 'tool_result')) {
-      setToolResult(assistant, block.tool_use_id, block.content, block.is_error)
+      setToolResult(assistant, block.tool_use_id, block.content, block.is_error, event.toolUseResult)
     }
   }
 }
@@ -163,6 +164,7 @@ export const restoreConversation = (flat, now = Date.now()) => {
     if (item.role === 'tool') {
       const tool = addTool(assistant, { id: item.id, name: item.name, input: item.input })
       tool.result = item.result ?? null
+      if (item.toolUseResult !== undefined) tool.toolUseResult = item.toolUseResult
       tool.status = item.status || (tool.result == null ? 'cancelled' : 'done')
       continue
     }

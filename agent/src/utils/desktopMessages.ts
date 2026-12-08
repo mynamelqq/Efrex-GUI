@@ -18,14 +18,22 @@ export function projectDesktopMessages(records: any[]) {
     const blocks = Array.isArray(message.message?.content) ? message.message.content : []
     if (message.type === 'user') {
       for (const block of blocks) {
-        if (block.type !== 'tool_result') continue
+        if (block.type !== 'tool_result') continue//工具结果
         const result = typeof block.content === 'string' ? block.content : JSON.stringify(block.content ?? '')
         const tool = toolsById.get(block.tool_use_id)
         if (tool) {
           tool.result = result
+          if (message.toolUseResult != null) tool.toolUseResult = message.toolUseResult
           tool.status = block.is_error ? 'error' : 'done'
         } else {
-          displayMessages.push({ role: 'tool', name: '工具结果', result, status: block.is_error ? 'error' : 'done', expanded: false })
+          displayMessages.push({
+            role: 'tool',
+            name: '工具结果',
+            result,
+            ...(message.toolUseResult != null ? { toolUseResult: message.toolUseResult } : {}),
+            status: block.is_error ? 'error' : 'done',
+            expanded: false
+          })
         }
       }
       if (blocks.some(block => block.type === 'tool_result')) continue
@@ -38,7 +46,7 @@ export function projectDesktopMessages(records: any[]) {
     const reasoning = blocks.filter(block => block.type === 'thinking').map(block => block.thinking || '').join('')
     if (content || reasoning) displayMessages.push({ role: 'assistant', content, reasoning, usage: message.message?.usage })
     for (const block of blocks) {
-      if (block.type !== 'tool_use') continue
+      if (block.type !== 'tool_use') continue//工具使用
       const tool = { role: 'tool', id: block.id, name: block.name, input: block.input, result: '', status: 'running', expanded: false }
       displayMessages.push(tool)
       toolsById.set(block.id, tool)
