@@ -32,6 +32,21 @@ function fixture(options = {}) {
   return { manager, processes, peak: () => peak }
 }
 
+test('one unfinished conversation per project is reused until its first submission', async () => {
+  const { manager, processes } = fixture()
+  try {
+    const first = manager.openDraft(process.cwd())
+    const other = manager.create(process.cwd())
+    assert.equal(manager.openDraft(process.cwd(), key => key === first.sessionKey).sessionKey, first.sessionKey)
+    assert.equal(processes.size, 0)
+    await manager.send(first.sessionKey, payload('first task'))
+    const next = manager.openDraft(process.cwd())
+    assert.notEqual(next.sessionKey, first.sessionKey)
+    assert.equal(manager.openDraft(process.cwd()).sessionKey, next.sessionKey)
+    assert.equal(other.status, 'idle')
+  } finally { await manager.shutdown() }
+})
+
 test('four isolated workers, FIFO queue, waiting occupies a slot and navigation creates no process', async () => {
   const { manager, processes, peak } = fixture()
   try {

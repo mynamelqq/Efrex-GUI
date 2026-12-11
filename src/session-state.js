@@ -3,6 +3,8 @@ import { latestSessionDate } from './session-order.js'
 
 export const activeStatuses = new Set(['queued', 'starting', 'running', 'waiting'])
 
+export const isUnstartedSession = session => !!session?.id && !session.persisted && !session.runId && !session.messages?.length
+
 export function createSessionState(metadata) {
   return {
     ...metadata, status: 'idle', runId: null, seq: 0, messages: [], tasks: [],

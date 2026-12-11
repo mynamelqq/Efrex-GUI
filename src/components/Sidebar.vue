@@ -78,21 +78,32 @@
         </div>
 
         <div v-for="project in filteredProjects" :key="project.workspace" class="sidebar-project">
-          <button
-            type="button"
-            class="project-link"
-            :class="{ 'is-menu-open': contextMenu?.project?.workspace === project.workspace }"
-            :aria-expanded="!collapsed.has(project.workspace)"
-            @click="toggleProject(project.workspace)"
-            @mouseenter="scheduleHoverCard($event, project)"
-            @mouseleave="cancelHoverCard"
-            @mousedown="cancelHoverCard"
-            @contextmenu.prevent="openProjectMenu($event, project)"
-          >
-            <Icon :name="collapsed.has(project.workspace) ? 'project-folder' : 'project-folder-open'" />
-            <span class="project-link-name">{{ project.name }}</span>
-            <Icon v-if="pinned.has(project.workspace)" name="pin" class="project-pin-icon" />
-          </button>
+          <div class="project-row">
+            <button
+              type="button"
+              class="project-link"
+              :class="{ 'is-menu-open': contextMenu?.project?.workspace === project.workspace, 'is-active': activeNewSession && workspaceKey(workspace) === workspaceKey(project.workspace) }"
+              :aria-expanded="!collapsed.has(project.workspace)"
+              @click="toggleProject(project.workspace)"
+              @mouseenter="scheduleHoverCard($event, project)"
+              @mouseleave="cancelHoverCard"
+              @mousedown="cancelHoverCard"
+              @contextmenu.prevent="openProjectMenu($event, project)"
+            >
+              <Icon :name="collapsed.has(project.workspace) ? 'project-folder' : 'project-folder-open'" />
+              <span class="project-link-name">{{ project.name }}</span>
+              <Icon v-if="pinned.has(project.workspace)" name="pin" class="project-pin-icon" />
+            </button>
+            <button
+              type="button"
+              class="project-new-chat"
+              :aria-label="`在 ${project.name} 中打开新对话`"
+              title="新对话"
+              @click="cancelHoverCard(); $emit('new-project-task', project.workspace)"
+            >
+              <Icon name="new-task" />
+            </button>
+          </div>
           <div
             class="accordion-panel"
             :class="{ 'is-open': !collapsed.has(project.workspace) }"
@@ -128,7 +139,7 @@
                   </span>
                 </button>
                 <button
-                  v-if="project.sessions.length > 5 && !searchQuery"
+                  v-if="listedSessions(project).length > 5 && !searchQuery"
                   type="button"
                   class="sidebar-show-more"
                   :aria-expanded="expanded.has(project.workspace)"
@@ -136,7 +147,7 @@
                 >
                   {{ expanded.has(project.workspace) ? '收起' : '展开显示' }}
                 </button>
-                <div v-if="!project.sessions.length" class="sidebar-empty">暂无任务记录</div>
+                <div v-if="!listedSessions(project).length && !(activeNewSession && workspaceKey(workspace) === workspaceKey(project.workspace))" class="sidebar-empty">暂无任务记录</div>
               </div>
             </div>
           </div>
@@ -170,6 +181,8 @@ import Icon from './Icon.vue'
 import ProjectHoverCard from './ProjectHoverCard.vue'
 import ProjectContextMenu from './ProjectContextMenu.vue'
 import { buildSessionProjects } from '../session-order.js'
+import { isUnstartedSession } from '../session-state.js'
+import { workspaceKey } from '../utils/workspace.js'
 
 const PINNED_STORAGE_KEY = 'efrex:pinned-workspaces'
 const HOVER_DELAY_MS = 450
@@ -178,6 +191,7 @@ const props = defineProps({
   sessions: { type: Array, default: () => [] },
   historySessions: { type: Array, default: () => [] },
   activeSessionId: { type: String, default: null },
+  activeNewSession: Boolean,
   activeTitle: { type: String, default: '' },
   busy: Boolean,
   workspace: { type: String, default: '' },
@@ -264,7 +278,7 @@ const scheduleHoverCard = (event, project) => {
     title: project.name,
     date: project.date,
     subtitle: project.workspace,
-    meta: project.sessions.length ? `${project.sessions.length} 项` : ''
+    meta: listedSessions(project).length ? `${listedSessions(project).length} 项` : ''
   })
 }
 
@@ -382,7 +396,10 @@ const filteredProjects = computed(() => {
 })
 
 const visibleSessions = project => {
-  if (searchQuery.value || expanded.value.has(project.workspace)) return project.sessions
-  return project.sessions.slice(0, 5)
+  const sessions = listedSessions(project)
+  if (searchQuery.value || expanded.value.has(project.workspace)) return sessions
+  return sessions.slice(0, 5)
 }
+
+const listedSessions = project => project.sessions.filter(session => !isUnstartedSession(session))
 </script>

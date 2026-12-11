@@ -15,8 +15,9 @@ export function buildSessionProjects(history, live, currentWorkspace = '') {
     if (!projects.has(workspace)) projects.set(workspace, new Map())
     const sessions = projects.get(workspace)
     const previous = sessions.get(entry.id)
-    // Live state owns status and drafts; neither source may replace a newer date.
-    sessions.set(entry.id, { ...previous, ...entry, workspace, date: latestSessionDate(previous?.date, entry.date) })
+    // 草稿可能带有旧版本写入的创建时间；只有提交后的活动才参与排序。
+    const date = entry.persisted === false && !entry.runId && !entry.messages?.length ? '' : entry.date
+    sessions.set(entry.id, { ...previous, ...entry, workspace, date: latestSessionDate(previous?.date, date) })
   }
   if (currentWorkspace && !projects.has(currentWorkspace)) projects.set(currentWorkspace, new Map())
   return [...projects].map(([workspace, sessions]) => {

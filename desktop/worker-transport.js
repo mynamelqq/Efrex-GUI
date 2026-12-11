@@ -8,6 +8,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 function workerCommand() {
   const filename = process.platform === 'win32' ? 'desktop-worker.exe' : 'desktop-worker'
+  //直接把bun编译的可执行文件放在agent-worker目录下，windows下是.exe
   const override = process.env.EFREX_WORKER_PATH
   if (override) {
     if (!existsSync(override)) throw new Error(`找不到指定的工作进程：${override}`)

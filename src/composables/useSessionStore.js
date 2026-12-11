@@ -12,11 +12,11 @@ export function useSessionStore(api) {
   entries.set('home', createSessionState({ sessionKey: 'home', workspace: '', id: null }))
   const selectedKey = ref('home')
   const current = computed(() => entries.get(selectedKey.value))
-  const loading = reactive(new Set())
-  const pending = new Map()
-  const signatures = new Map()
-  const dirty = new Map()
-  const sending = reactive(new Set())
+  const loading = reactive(new Set())//正在加载历史内容的会话 key 集合。用来显示加载状态，也避免把“加载历史”误认为“任务正在运行”。
+  const pending = new Map()//事件先到、会话状态后到时，临时存放这些事件。等会话快照安装进 entries，再把事件补上。
+  const signatures = new Map()//	保存每个会话上一次看到的草稿和附件内容摘要。内容没变，就不用再次安排保存
+  const dirty = new Map()//草稿或附件已经变化、等待写入磁盘的会话及其最新内容。短暂延迟后会通过 IPC 调用
+  const sending = reactive(new Set())//	已点击发送、但 agent:send 的 IPC 请求尚未返回的会话 key 集合。用来阻止同一会话重复提交。
   const initialized = ref(false)
   let ready = false
   let timer
@@ -38,7 +38,7 @@ export function useSessionStore(api) {
     return target
   }
 
-  const onEvent = envelope => {
+  const onEvent = envelope => {//比较重要
     if (!envelope.sessionKey) return
     const target = entries.get(envelope.sessionKey)
     if (!target) {
@@ -55,7 +55,7 @@ export function useSessionStore(api) {
     const changes = [...dirty]
     dirty.clear()
     await Promise.all(changes.map(async ([key, draft]) => {
-      try { await api.saveDraft({ key, draft }) }
+      try { await api.saveDraft({ key, draft }) }//发给主进程让repository保存到磁盘
       catch (error) {
         entries.get(key).error = `草稿保存失败：${error.message}`
         if (!dirty.has(key) || dirty.get(key).revision <= draft.revision) dirty.set(key, draft)

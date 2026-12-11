@@ -6,7 +6,7 @@
       :aria-expanded="expanded"
       @click="expanded = !expanded"
     >
-      <span class="changed-files-label">已修改 {{ summary.files.length }} 个文件</span>
+      <span class="changed-files-label">{{ summaryLabel }}</span>
       <span v-if="summary.totalAdditions || summary.totalRemovals" class="changed-files-stats">
         <span v-if="summary.totalAdditions" class="is-added">+{{ summary.totalAdditions }}</span>
         <span v-if="summary.totalRemovals" class="is-removed">-{{ summary.totalRemovals }}</span>
@@ -26,6 +26,9 @@
             <span class="changed-file-info">
               <span class="changed-file-name">{{ file.fileName }}</span>
               <span v-if="file.dirPath" class="changed-file-dir">{{ file.dirPath }}</span>
+            </span>
+            <span class="changed-file-badge" :class="`is-${file.changeType}`">
+              {{ file.changeType === 'created' ? '新建' : '修改' }}
             </span>
             <span v-if="file.additions || file.removals" class="changed-files-stats">
               <span v-if="file.additions" class="is-added">+{{ file.additions }}</span>
@@ -49,6 +52,14 @@ const props = defineProps({
 
 const expanded = ref(false)
 const summary = computed(() => summarizeMessageFileChanges(props.message))
+const summaryLabel = computed(() => {
+  const { createdCount, modifiedCount } = summary.value
+  if (createdCount > 0 && modifiedCount > 0) {
+    return `已新建 ${createdCount} 个、修改 ${modifiedCount} 个文件`
+  }
+  if (createdCount > 0) return `已新建 ${createdCount} 个文件`
+  return `已修改 ${modifiedCount} 个文件`
+})
 </script>
 
 <style scoped>
@@ -141,6 +152,26 @@ const summary = computed(() => summarizeMessageFileChanges(props.message))
   color: var(--soft);
   font-size: 12px;
   text-overflow: ellipsis;
+}
+
+/* 新建 / 修改状态标签 */
+.changed-file-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.changed-file-badge.is-created {
+  background: #e8f5ec;
+  color: #2e8b57;
+}
+
+.changed-file-badge.is-modified {
+  background: #f0f1f4;
+  color: #646a73;
 }
 
 /* 柔和绿/红变更统计 */

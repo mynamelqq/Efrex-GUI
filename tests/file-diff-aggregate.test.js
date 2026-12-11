@@ -165,17 +165,17 @@ test('groupToolsForDisplay aggregates multi-edit files with path normalization a
   assert.equal(entries[2].tool.id, 'w1')
 })
 
-test('summarizeMessageFileChanges aggregates edits across multiple steps and filters failed/net-zero files', () => {
+test('summarizeMessageFileChanges aggregates edits across multiple steps and distinguishes created vs modified', () => {
   const fileA = 'e:\\efrex\\src\\components\\FileDiffGroupCard.vue'
-  const fileB = 'e:\\efrex\\src\\components\\StructuredDiff.vue'
+  const fileB = 'e:\\efrex\\src\\components\\NewHelper.js'
   const fileRevert = 'e:\\efrex\\src\\components\\Reverted.vue'
   const fileFailed = 'e:\\efrex\\src\\components\\Failed.vue'
 
   const a0 = 'line1\nline2\n'
   const a1 = 'line1-new\nline2\n'
   const a2 = 'line1-new\nline2-new\n'
-  const b0 = 'x = 1\n'
-  const b1 = 'x = 2\ny = 3\n'
+  const b1 = 'export const x = 1\n'
+  const b2 = 'export const x = 2\nexport const y = 3\n'
   const r0 = 'keep\n'
   const r1 = 'temp\n'
 
@@ -185,6 +185,14 @@ test('summarizeMessageFileChanges aggregates edits across multiple steps and fil
       {
         tools: [
           makeEditTool('a1', fileA, a0, a1, 'line1', 'line1-new'),
+          {
+            id: 'w1',
+            name: 'Write',
+            status: 'done',
+            input: { file_path: fileB, content: b1 },
+            result: 'created',
+            toolUseResult: { type: 'create', filePath: fileB, content: b1, originalFile: null, structuredPatch: [] }
+          },
           makeEditTool('r1', fileRevert, r0, r1, 'keep', 'temp'),
           makeEditTool('f1', fileFailed, 'old\n', 'new\n', 'old', 'new', 'error')
         ]
@@ -198,20 +206,24 @@ test('summarizeMessageFileChanges aggregates edits across multiple steps and fil
     ],
     currentStep: {
       tools: [
-        makeEditTool('b1', fileB, b0, b1, 'x = 1', 'x = 2\ny = 3')
+        makeEditTool('b2', fileB, b1, b2, 'export const x = 1', 'export const x = 2\nexport const y = 3')
       ]
     }
   }
 
   const summary = summarizeMessageFileChanges(message)
   assert.equal(summary.files.length, 2)
+  assert.equal(summary.createdCount, 1)
+  assert.equal(summary.modifiedCount, 1)
   assert.equal(summary.files[0].fileName, 'FileDiffGroupCard.vue')
+  assert.equal(summary.files[0].changeType, 'modified')
   assert.equal(summary.files[0].dirPath, 'e:\\efrex\\src\\components')
   assert.equal(summary.files[0].additions, 2)
   assert.equal(summary.files[0].removals, 2)
-  assert.equal(summary.files[1].fileName, 'StructuredDiff.vue')
+  assert.equal(summary.files[1].fileName, 'NewHelper.js')
+  assert.equal(summary.files[1].changeType, 'created')
   assert.equal(summary.files[1].additions, 2)
-  assert.equal(summary.files[1].removals, 1)
+  assert.equal(summary.files[1].removals, 0)
   assert.equal(summary.totalAdditions, 4)
-  assert.equal(summary.totalRemovals, 3)
+  assert.equal(summary.totalRemovals, 2)
 })

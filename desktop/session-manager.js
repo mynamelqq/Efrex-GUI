@@ -2,17 +2,17 @@ import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import path from 'node:path'
 import { createWorkerTransport } from './worker-transport.js'
-import { activeStatuses, createSessionState, reduceSessionEvent } from '../src/session-state.js'
+import { activeStatuses, createSessionState, isUnstartedSession, reduceSessionEvent } from '../src/session-state.js'
 import { latestSessionDate } from '../src/session-order.js'
 
 export function canonicalWorkspace(workspace) {
-  const resolved = realpathSync.native(path.resolve(workspace))
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+  return realpathSync.native(path.resolve(workspace))
 }
 
 // 工作目录和会话 ID 一起构成唯一标识，避免不同项目的同名会话互相覆盖。
 export function sessionKey(workspace, id) {
-  return JSON.stringify([canonicalWorkspace(workspace), id])
+  const resolved = canonicalWorkspace(workspace)
+  return JSON.stringify([process.platform === 'win32' ? resolved.toLowerCase() : resolved, id])
 }
 
 export class SessionProcessManager {
@@ -35,8 +35,19 @@ export class SessionProcessManager {
   create(workspace, id = randomUUID(), persisted = false) {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error('无效的会话 ID')
     const key = sessionKey(workspace, id)
-    if (!this.sessions.has(key)) this.sessions.set(key, createSessionState({ id, sessionKey: key, workspace: canonicalWorkspace(workspace), title: '', date: persisted ? '' : new Date().toISOString(), persisted }))
+    if (!this.sessions.has(key)) this.sessions.set(key, createSessionState({ id, sessionKey: key, workspace: canonicalWorkspace(workspace), title: '', date: '', persisted }))
     return this.sessions.get(key)
+  }
+
+  openDraft(workspace, hasDraft = () => false) {
+    const resolved = canonicalWorkspace(workspace)
+    const workspaceIdentity = value => process.platform === 'win32' ? value.toLowerCase() : value
+    const candidates = [...this.sessions.values()].filter(session =>
+      workspaceIdentity(session.workspace) === workspaceIdentity(resolved)
+      && isUnstartedSession(session)
+    )
+    candidates.sort((left, right) => Number(hasDraft(right.sessionKey)) - Number(hasDraft(left.sessionKey)) || Date.parse(right.date || 0) - Date.parse(left.date || 0))
+    return candidates[0] || this.create(resolved)
   }
 
   registerHistory(metadata) {
@@ -161,7 +172,6 @@ export class SessionProcessManager {
         this.workers.set(key, handle)
         handle.transport = this.transport(session, event => {
           if (this.workers.get(key) !== handle || (event.runId && event.runId !== session.runId)) return
-          if (event.type === 'resumed' || event.type === 'sessions') return
           if (event.type === 'session_active') session.persisted = true
           this.emit(session, event)
           if (event.type === 'permission_request' || event.type === 'question_request') this.emit(session, { type: 'status', status: 'waiting' })

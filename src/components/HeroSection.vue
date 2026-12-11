@@ -49,13 +49,13 @@
                   type="button"
                   role="menuitem"
                   class="project-menu-item"
-                  :class="{ 'is-active': item.workspace === workspace }"
+                  :class="{ 'is-active': workspaceKey(item.workspace) === workspaceKey(workspace) }"
                   :title="item.workspace"
                   @click="selectProject(item.workspace)"
                 >
                   <Icon name="project-folder" />
                   <span class="project-menu-name">{{ item.name }}</span>
-                  <Icon v-if="item.workspace === workspace" name="check" class="project-menu-check" />
+                  <Icon v-if="workspaceKey(item.workspace) === workspaceKey(workspace)" name="check" class="project-menu-check" />
                 </button>
                 <div v-if="!filteredProjects.length" class="project-menu-empty">
                   {{ projectQuery ? '未找到匹配项目' : '暂无已记录项目' }}
@@ -166,6 +166,7 @@ import AttachmentStrip from './AttachmentStrip.vue'
 import { useAutoResizeTextarea } from '../composables/useAutoResizeTextarea.js'
 import { usePasteAttachments } from '../composables/usePasteAttachments.js'
 import { getNameFromPath } from '../utils/imagePaste.js'
+import { workspaceKey } from '../utils/workspace.js'
 
 const props = defineProps({
   modelValue: { type: String, default: '' },

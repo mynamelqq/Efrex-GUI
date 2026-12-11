@@ -266,18 +266,35 @@ export function summarizeMessageFileChanges(message) {
   }
 
   const files = []
+  let createdCount = 0
+  let modifiedCount = 0
   let totalAdditions = 0
   let totalRemovals = 0
 
   for (const bucket of fileBuckets.values()) {
     const { stats, isNetDiff } = computeAggregatedFileDiff(bucket.tools, bucket.filePath)
     if (isNetDiff && stats.additions === 0 && stats.removals === 0) continue
+    const firstTool = bucket.tools[0]
+    const firstResult = firstTool?.toolUseResult
+    const firstInput = parseToolInput(firstTool?.input)
+    const firstKind = getFileToolKind(firstTool)
+    const isCreated = (
+      firstResult?.type === 'create'
+      || firstResult?.originalFile === null
+      || (firstKind === 'edit' && firstInput.old_string === '')
+      || (firstKind === 'write' && firstResult?.type !== 'update' && firstResult?.originalFile == null && stats.removals === 0)
+    )
+    const changeType = isCreated ? 'created' : 'modified'
+    if (isCreated) createdCount++
+    else modifiedCount++
+
     const { fileName, dirPath } = splitDisplayPath(bucket.filePath)
     files.push({
       key: bucket.key,
       filePath: bucket.filePath,
       fileName: fileName || bucket.filePath,
       dirPath,
+      changeType,
       editCount: bucket.tools.length,
       additions: stats.additions,
       removals: stats.removals
@@ -286,5 +303,5 @@ export function summarizeMessageFileChanges(message) {
     totalRemovals += stats.removals
   }
 
-  return { files, totalAdditions, totalRemovals }
+  return { files, createdCount, modifiedCount, totalAdditions, totalRemovals }
 }

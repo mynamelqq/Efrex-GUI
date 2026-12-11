@@ -28,6 +28,20 @@ test('sorts timestamps by actual time across formats and places missing dates la
   assert.deepEqual(projects[0].sessions.map(session => session.id), ['utc', 'offset', 'missing'])
 })
 
+test('draft editing and opening another project do not change project order before submission', () => {
+  const history = [
+    { id: 'a-old', workspace: 'a', date: '2026-12-01T00:00:00Z' },
+    { id: 'b-recent', workspace: 'b', date: '2026-12-02T00:00:00Z' }
+  ]
+  const draft = { id: 'a-draft', workspace: 'a', persisted: false, runId: null, messages: [], draft: '草稿', date: '2026-12-08T00:00:00Z' }
+  const before = buildSessionProjects(history, [draft])
+  assert.deepEqual(before.map(project => project.workspace), ['b', 'a'])
+  assert.equal(before[1].date, history[0].date)
+  const submitted = buildSessionProjects(history, [{ ...draft, runId: 'run-1', date: '2026-12-08T01:00:00Z' }])
+  assert.deepEqual(submitted.map(project => project.workspace), ['a', 'b'])
+  assert.equal(submitted[0].date, '2026-12-08T01:00:00Z')
+})
+
 test('history registration uses disk time; actual completion promotes the session without browsing changing recency', () => {
   const manager = new SessionProcessManager()
   const metadata = { id: randomUUID(), workspace: process.cwd(), title: 'old task', date: '2026-01-01T00:00:00Z' }

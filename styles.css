@@ -594,11 +594,17 @@ svg {
   margin-bottom: 8px;
 }
 
+.project-row {
+  display: flex;
+  align-items: center;
+}
+
 .project-link {
   display: flex;
   align-items: center;
   gap: 9px;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   height: 34px;
   padding: 0 9px;
   border-radius: 8px;
@@ -610,9 +616,41 @@ svg {
   transition: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
 }
 
+.project-new-chat {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-right: 3px;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  opacity: 0.65;
+}
+
+.project-row:hover .project-new-chat,
+.project-new-chat:focus-visible {
+  opacity: 1;
+}
+
+.project-new-chat:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.project-new-chat .icon {
+  width: 16px;
+  height: 16px;
+}
+
 .project-link:hover,
 .project-link.is-menu-open {
   background: var(--surface-hover);
+  color: var(--text);
+}
+
+.project-link.is-active {
+  background: #e9eaed;
   color: var(--text);
 }
 

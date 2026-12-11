@@ -21,10 +21,11 @@ export function getAllBaseTools():Tools{
     return [
         // BashTool,
         PowerShellTool,
-        // GlobTool,GrepTool,FileEditTool,FileReadTool,FileWriteTool,
-        WebSearchTool,WebScrapeTool,
+        GlobTool,GrepTool,
+        FileEditTool,FileReadTool,FileWriteTool,
+        // WebSearchTool,WebScrapeTool,
 
-      // AskUserQuestionTool,
+      AskUserQuestionTool,
       // ...(isTodoV2Enabled()
       // ? [TaskCreateTool, TaskGetTool, TaskUpdateTool, TaskListTool]
       // : []),

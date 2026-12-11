@@ -52,8 +52,8 @@ contextBridge.exposeInMainWorld('agent', {
   openWorkspaceFolder: workspace => ipcRenderer.invoke('workspace:open-folder', workspace),
   onEvent: callback => {
     const listener = (_event, value) => callback(value)
-    ipcRenderer.on('agent:event', listener)
-    return () => ipcRenderer.removeListener('agent:event', listener)
+    ipcRenderer.on('agent:event', listener)//监听主进程发来的agent事件
+    return () => ipcRenderer.removeListener('agent:event', listener)//同样返回取消的回调
   }
 })
 

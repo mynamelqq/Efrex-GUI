@@ -2,9 +2,10 @@ import { expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { commandAgent, sendAgent, startAgent, stopAgent } from './test-client.ts'
+import { sendAgent, startAgent, stopAgent } from './test-client.ts'
+import { saveDesktopConnection } from '../src/utils/settings/desktopConnection.js'
 
-test('desktop saves CLI user settings and uses them for the next request', async () => {
+test('desktop host settings are used by the worker on the next request', async () => {
   const configDir = mkdtempSync(path.join(tmpdir(), 'efrex-settings-save-test-'))
   const previous = process.env.Efrex_CONFIG_DIR
   process.env.Efrex_CONFIG_DIR = configDir
@@ -20,26 +21,23 @@ test('desktop saves CLI user settings and uses them for the next request', async
     }
   })
   const events: any[] = []
-  let finishSaved: (event: any) => void
   let finishDone: (event: any) => void
-  const saved = new Promise<any>(resolve => { finishSaved = resolve })
   const done = new Promise<any>(resolve => { finishDone = resolve })
   const webContents = {
     id: 123466, isDestroyed: () => false, once: () => {},
     send: (_channel: string, event: any) => {
       events.push(event)
-      if (event.type === 'settings_saved' || event.type === 'settings_error') finishSaved(event)
       if (event.type === 'done' || event.type === 'error' || event.type === 'exit') finishDone(event)
     }
   }
   try {
     await startAgent(webContents, configDir)
-    commandAgent(webContents.id, 'save_settings', { value: { provider: 'openai', model: 'desktop-model', baseUrl: `http://127.0.0.1:${server.port}/v1`, apiKey: 'desktop-secret' } })
-    expect((await Promise.race([saved, Bun.sleep(10000).then(() => { throw new Error('settings save timeout') })])).type).toBe('settings_saved')
+    const snapshot = saveDesktopConnection({ provider: 'openai', model: 'desktop-model', baseUrl: `http://127.0.0.1:${server.port}/v1`, apiKey: 'desktop-secret' }, configDir)
+    expect(snapshot.model).toBe('desktop-model')
+    expect(snapshot.hasToken).toBe(true)
     const written = JSON.parse(readFileSync(path.join(configDir, 'settings.json'), 'utf8'))
     expect(written.env.AUTH_TOKEN).toBe('desktop-secret')
     expect(written.model).toBe('desktop-model')
-    expect(events.some(event => event.type === 'settings_snapshot' && event.model === 'desktop-model' && event.hasToken === true)).toBe(true)
     expect(JSON.stringify(events)).not.toContain('desktop-secret')
     await sendAgent(webContents, 'Use saved connection', configDir)
     expect((await Promise.race([done, Bun.sleep(10000).then(() => { throw new Error(`saved connection request timeout: ${JSON.stringify(events.filter(event => ['error', 'exit', 'settings', 'settings_error', 'mcp_error'].includes(event.type)))}`) })])).type).toBe('done')

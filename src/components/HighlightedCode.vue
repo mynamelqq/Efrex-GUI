@@ -27,6 +27,7 @@ import { highlightLines, normalizeLeadingTabs } from '../utils/codeHighlight.js'
 const props = defineProps({
   code: { type: String, default: '' },
   filePath: { type: String, default: '' },
+  startLine: { type: Number, default: 1 },
   maxLines: { type: Number, default: 0 },
   showLineNumbers: { type: Boolean, default: true },
   dim: { type: Boolean, default: false }
@@ -41,8 +42,9 @@ const allRows = computed(() => {
   if (normalized.endsWith('\n')) rawLines.pop()
   const prepared = rawLines.map(normalizeLeadingTabs).join('\n')
   const highlighted = highlightLines(prepared, props.filePath)
+  const baseLine = Math.max(1, Number(props.startLine) || 1)
   return highlighted.map((html, index) => ({
-    lineNumber: index + 1,
+    lineNumber: baseLine + index,
     html: html || ' '
   }))
 })

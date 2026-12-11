@@ -1,15 +1,12 @@
-import { projectDesktopMessages } from '../src/utils/desktopMessages.js'
 import { createInterface } from 'node:readline'
-import { getSessionId, regenerateSessionId, switchSession } from '../src/bootstrap/state.js'
+import { getSessionId, switchSession } from '../src/bootstrap/state.js'
 import { setup } from '../src/setup.js'
 import { enableConfigs } from '../src/utils/config.js'
 import { applySafeConfigEnvironmentVariables, getSettingsWithErrors } from '../src/utils/settings/settings.js'
-import { saveDesktopConnection } from '../src/utils/settings/desktopConnection.js'
 import { settingsChangeDetector } from '../src/utils/settings/changeDetector.js'
 import { getDefaultAppState } from '../src/state/AppStateStore.js'
 import { getSystemPrompt } from '../src/constants/prompts.js'
 import { getUserContext, getSystemContext } from '../src/context.js'
-import { getUserMessageText } from '../src/utils/messages.js'
 import { createFileStateCacheWithSizeLimit } from '../src/utils/fileStateCache.js'
 import { query } from '../src/query.js'
 import { asSystemPrompt } from '../src/prompt.js'
@@ -23,9 +20,9 @@ import { transitionPermissionMode } from '../src/utils/permissions/permissionSet
 import { randomUUID } from 'node:crypto'
 import { applySettingsChange } from '../src/utils/settings/applySettingsChange.js'
 import { getSettingsFilePathForSource, SETTING_SOURCES } from '../src/utils/settings/settings.js'
-import { createReadStream, statSync } from 'node:fs'
+import { statSync } from 'node:fs'
 import path from 'node:path'
-import { recordTranscript, flushTranscript, resetSessionFilePointer, loadMessageLogs } from '../src/utils/sessionStorage.js'
+import { recordTranscript, flushTranscript } from '../src/utils/sessionStorage.js'
 import { loadConversationForResume } from '../src/utils/conservationRecovery.js'
 import { processResumedConversation } from '../src/utils/sessionRestore.js'
 import type { Message } from '../src/package/message.js'
@@ -35,10 +32,8 @@ import { getSkillDirCommands } from '../src/skills/loadSkillsDir.js'
 import type { Command } from '../src/types/command.js'
 import { processTextPrompt } from '../src/utils/processUserInput/processTextPrompt.js'
 import {
-  cleanResumedUserText,
   createImageMetadataMessage,
   prepareAttachmentInput,
-  resetImagePasteCounter,
   type DesktopPastedImage
 } from '../src/utils/processUserInput/processDesktopAttachments.js'
 import { clearOpenAIClientCache } from '../src/services/api/openai/client.js'
@@ -46,49 +41,26 @@ import { resetSettings as resetAuxiliaryClientSettings } from '../src/openai.js'
 import { refreshTasksV2, subscribeTasksV2 } from '../src/hooks/useTaskV2.js'
 
 let desktopRunId: string | null = null
-// 每行都是一条独立事件；主进程用 runId 丢弃旧任务迟到的消息。
-const output = (event: unknown) => process.stdout.write(`${JSON.stringify({ ...(event as object), ...(desktopRunId ? { runId: desktopRunId } : {}) })}\n`)
-const boundSessionId = process.env.EFREX_DESKTOP_SESSION_ID
+// 每行都是一条独立事件；主进程用 runId 丢弃旧任务迟到的消息。 JSON行协议 事件+RunId写入到stdout，主进程在stdout读取解析
+const output = (event: unknown) =>
+   process.stdout.write(`${JSON.stringify({ ...(event as object), ...(desktopRunId ? { runId: desktopRunId } : {}) })}\n`)
+
+const boundSessionId = process.env.EFREX_DESKTOP_SESSION_ID//绑定的会话ID，desktop-worker启动时传入 保证：一个 Worker 从启动起就属于一个指定会话
 if (boundSessionId) {
   // worker 从启动时绑定会话，后续命令不能把它切换到别的历史记录。
   if (!/^[0-9a-f-]{36}$/i.test(boundSessionId)) throw new Error('Invalid session ID')
   switchSession(boundSessionId as ReturnType<typeof getSessionId>)
 }
-async function displayTitle(log: { fullPath?: string; customTitle?: string; firstPrompt?: string }) {
-  const cleanedFirstPrompt = cleanResumedUserText(log.firstPrompt || '')
-  const fallback = cleanedFirstPrompt || log.customTitle || '未命名对话'
-  if (!log.fullPath) return fallback
-  const stream = createReadStream(log.fullPath, { encoding: 'utf8' })
-  const rl = createInterface({ input: stream, crlfDelay: Infinity })
-  try {
-    for await (const line of rl) {
-      if (!line.includes('"type":"user"') && !line.includes('"type": "user"')) continue
-      try {
-        const entry = JSON.parse(line) as Message
-        if (entry.type !== 'user' || entry.isMeta || entry.isVisibleInTranscriptOnly) continue
-        if (Array.isArray(entry.message?.content) && entry.message.content.some(block => block.type === 'tool_result')) continue
-        const rawText = getUserMessageText(entry) || ''
-        const cleaned = cleanResumedUserText(rawText)
-        const hasImage = Array.isArray(entry.message?.content) && entry.message.content.some(block => block.type === 'image')
-        const title = cleaned.split('\n')[0]?.trim().slice(0, 80) || (hasImage ? '图片分析' : '')
-        if (title) return title
-      } catch { /* Skip malformed or incomplete records. */ }
-    }
-  } catch { /* Fall back to indexed metadata. */ }
-  finally {
-    rl.close()
-    stream.destroy()
-  }
-  return fallback
-}
-const workspace = process.argv[2] || process.cwd()
-process.chdir(workspace)
-await setup(workspace)
-enableConfigs()
-const inheritedEnvironment = { ...process.env }
+
+const workspace = process.argv[2] || process.cwd()//工作区为启动时的命令行参数，或者当前目录
+process.chdir(workspace)//切换工作目录
+await setup(workspace)//agent运行时，设置state的工作目录
+enableConfigs()//读取配置
+const inheritedEnvironment = { ...process.env }//保存一份原始环境变量
+//直接继承环境变量，后续会根据配置文件覆盖
 let appliedEnvironmentKeys = new Set<string>()
-function applyDesktopSettingsEnvironment() {
-  for (const key of appliedEnvironmentKeys) {
+function applyDesktopSettingsEnvironment() {//每次配置变化时，先撤销上一次配置对环境变量的修改，再应用最新配置
+  for (const key of appliedEnvironmentKeys) {//记录上一次应用配置后发生变化的变量名
     if (inheritedEnvironment[key] === undefined) delete process.env[key]
     else process.env[key] = inheritedEnvironment[key]
   }
@@ -97,7 +69,7 @@ function applyDesktopSettingsEnvironment() {
 }
 applyDesktopSettingsEnvironment()
 if (boundSessionId) process.env.TASK_LIST_ID = boundSessionId
-await settingsChangeDetector.initialize()
+await settingsChangeDetector.initialize()//配置文件改动检测器初始化
 
 let state = getDefaultAppState()
 let messages: Message[] = []
@@ -121,14 +93,14 @@ function setToolPermissionContext(context: ToolPermissionContext) {
   if (state.toolPermissionContext.mode !== previousMode) {
     output({ type: 'permission_mode', mode: state.toolPermissionContext.mode })
   }
-  recheckPendingPermissions()
+  recheckPendingPermissions()//权限变化后 重新检查一遍权限
 }
 
-const permissionQueueOps: PermissionQueueOps = {
+const permissionQueueOps: PermissionQueueOps = {//权限队列操作
   push(confirm) {
     // 用独立 ID 关联界面答复与具体工具调用。
     const id = randomUUID()
-    pendingPermissions.set(id, { id, confirm })
+    pendingPermissions.set(id, { id, confirm })//入队 权限
     permissionIdByToolUseId.set(confirm.toolUseID, id)
     output({
       type: 'permission_request',
@@ -145,7 +117,7 @@ const permissionQueueOps: PermissionQueueOps = {
     pendingPermissions.delete(id)
     output({ type: 'permission_resolved', id })
   },
-  update(toolUseID, patch) {
+  update(toolUseID, patch) {//用补丁更新入队的请求entry
     const id = permissionIdByToolUseId.get(toolUseID)
     if (!id) return
     const entry = pendingPermissions.get(id)
@@ -162,7 +134,7 @@ let mcpLoad: Promise<void> = Promise.resolve()
 let mcpReloadPending = false
 const signatures = new Map<string, string>()
 const mcpSignatures = new Map<string, string>()
-const signature = (file: string) => {
+const signature = (file: string) => {//检查文件是否变化
   try {
     const stat = statSync(file)
     return `${stat.mtimeMs}:${stat.size}`
@@ -181,38 +153,10 @@ settingsChangeDetector.subscribe(source => {
   resetAuxiliaryClientSettings()
   state = { ...state, mainLoopModel: getDefaultAppState().mainLoopModel }
   output({ type: 'settings', model: state.mainLoopModel, settingsModel: state.settings.model, permissionMode: state.toolPermissionContext.mode, errors: getSettingsWithErrors().errors })
-  publishSettingsSnapshot()
   scheduleMcpReload()
 })
 output({ type: 'ready', workspace, model: state.mainLoopModel, settingsModel: state.settings.model, permissionMode: state.toolPermissionContext.mode, errors: getSettingsWithErrors().errors })
 subscribeTasksV2(tasks => output({ type: 'tasks', tasks }))
-function publishSettingsSnapshot() {
-  const settings = getSettingsWithErrors().settings
-  const provider = (process.env.Provider || settings?.modelType || 'openai').toLowerCase()
-  const normalizedProvider = provider === 'anthropic' ? 'anthropic' : 'openai'
-  output({
-    type: 'settings_snapshot',
-    provider: normalizedProvider,
-    model: state.mainLoopModel || '',
-    baseUrl: process.env.BASE_URL || '',
-    hasToken: Boolean(process.env.AUTH_TOKEN?.trim()),
-    file: getSettingsFilePathForSource('userSettings'),
-    errors: getSettingsWithErrors().errors
-  })
-}
-publishSettingsSnapshot()
-function saveConnectionSettings(value: unknown) {
-  if (controller || restoring) throw new Error('请等待当前任务结束后再保存设置')
-  if (!value || typeof value !== 'object') throw new Error('无效的连接设置')
-  saveDesktopConnection(value as Parameters<typeof saveDesktopConnection>[0])
-  settingsChangeDetector.notifyChange('userSettings')
-  output({ type: 'settings_saved' })
-}
-async function publishSessions() {
-  const sessions = (await loadMessageLogs(20)).slice(0, 20)
-  output({ type: 'sessions', sessions: await Promise.all(sessions.map(async session => ({ id: session.sessionId, title: await displayTitle(session), date: session.date }))) })
-}
-void publishSessions().catch(() => {})
 async function loadMcp(reconnect: boolean) {
   if (reconnect) {
     const previous = state.mcp.clients
@@ -386,7 +330,6 @@ async function send(text: string, attachments: string[] = [], pastedImages: Desk
       output({ type: 'event', event })
     }
     await flushTranscript()
-    await publishSessions()
     completion = { type: controller.signal.aborted ? 'cancelled' : 'done', usage: runUsage, durationMs: Date.now() - runStartedAt }
   } catch (error) {
     await flushTranscript().catch(() => {})
@@ -405,7 +348,6 @@ async function resume(sessionId?: string) {
   if (controller) throw new Error('请先停止当前请求')
   if (restoring) throw new Error('会话正在恢复')
   restoring = true
-  let displayMessages: Array<Record<string, unknown>> = []
   try {
     await flushTranscript()
     const result = await loadConversationForResume(sessionId, undefined)
@@ -415,11 +357,9 @@ async function resume(sessionId?: string) {
     messages = restored.messages
     // 记录 transcript 链尾，后续消息接续写入同一会话。
     transcriptParent = messages.findLast(message => message.type === 'user' || message.type === 'assistant')?.uuid ?? null
-    displayMessages = projectDesktopMessages(messages)
   } finally {
     restoring = false
   }
-  output({ type: 'resumed', messages: displayMessages, permissionMode: state.toolPermissionContext.mode })
   refreshTasksV2()
 }
 
@@ -444,7 +384,7 @@ function cancelCurrentRun() {
   pendingQuestions.clear()
 }
 // stdin 是主进程命令入口；请求类命令会带 ack，长任务结果通过 stdout 事件异步回传。
-for await (const line of createInterface({ input: process.stdin })) {
+for await (const line of createInterface({ input: process.stdin })) {//读取主进程的命令 shutdown等  会返回一个ack代表接收到该命令
   try {
     const command = JSON.parse(line)
     const ack = (error?: string) => {
@@ -471,6 +411,10 @@ for await (const line of createInterface({ input: process.stdin })) {
       ack('运行已失效')
       continue
     }
+    if (!['send', 'cancel', 'permission', 'set_permission_mode', 'answer'].includes(command.type)) {
+      ack('不支持的桌面命令')
+      continue
+    }
     if (command.type === 'send') {
       if (controller || restoring) { ack('会话正在执行'); continue }
       if (boundSessionId && /^\/(clear|reset|new|resume|continue)(?:\s|$)/.test(command.text || '')) {
@@ -479,19 +423,9 @@ for await (const line of createInterface({ input: process.stdin })) {
       }
       desktopRunId = command.runId || null
     }
-    if (boundSessionId && ['clear', 'resume'].includes(command.type)) { ack('会话身份已绑定'); continue }
-    if (command.type === 'send' && typeof command.text === 'string') void send(command.text, Array.isArray(command.attachments) ? command.attachments : [], Array.isArray(command.images) ? command.images : []).catch(error => output({ type: 'error', message: error.message }))
+    if (command.type === 'send' && typeof command.text === 'string')
+       void send(command.text, Array.isArray(command.attachments) ? command.attachments : [], Array.isArray(command.images) ? command.images : []).catch(error => output({ type: 'error', message: error.message }))
     if (command.type === 'cancel') cancelCurrentRun()
-    if (command.type === 'clear' && !controller && !restoring) {
-      messages = []
-      transcriptParent = null
-      resetImagePasteCounter()
-      regenerateSessionId()
-      await resetSessionFilePointer()
-      refreshTasksV2()
-      output({ type: 'cleared' })
-    }
-    if (command.type === 'resume') void resume(typeof command.sessionId === 'string' ? command.sessionId : undefined).catch(error => output({ type: 'error', message: error.message }))
     if (command.type === 'permission' && typeof command.id === 'string') {
       const entry = pendingPermissions.get(command.id)
       if (entry) {
@@ -505,11 +439,6 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (command.type === 'answer' && typeof command.id === 'string') {
       pendingQuestions.get(command.id)?.(command.answers && typeof command.answers === 'object' ? command.answers : null)
       pendingQuestions.delete(command.id)
-    }
-    if (command.type === 'get_settings') publishSettingsSnapshot()
-    if (command.type === 'save_settings') {
-      try { saveConnectionSettings(command.value) }
-      catch (error) { output({ type: 'settings_error', message: error instanceof Error ? error.message : String(error) }) }
     }
     ack()
   } catch (error) {

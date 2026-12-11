@@ -15,6 +15,7 @@
         :sessions="sessions"
         :history-sessions="historySessions"
         :active-session-id="activeSessionId"
+        :active-new-session="activeNewSession"
         :active-title="conversationTitle"
         :busy="busy"
         :workspace="currentWorkspace"
@@ -116,7 +117,7 @@
                       正在读取附件<span class="loading-dots">···</span>
                     </div>
                     <MarkdownMessage v-if="message.content" :text="message.content" />
-                    <ChangedFilesSummary :message="message" />
+                    <ChangedFilesSummary v-if="message.status !== 'running'" :message="message" />
                     <div v-if="message.status === 'error' && !message.content" class="assistant-status">
                       本轮执行失败，已保留记录。
                     </div>
@@ -277,8 +278,9 @@ import ChatComposer from './components/ChatComposer.vue'
 import ImageLightbox from './components/ImageLightbox.vue'
 import Icon from './components/Icon.vue'
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
-import { createSessionState } from './session-state.js'
+import { createSessionState, isUnstartedSession } from './session-state.js'
 import { useSessionStore } from './composables/useSessionStore.js'
+import { uniqueWorkspaces, workspaceKey } from './utils/workspace.js'
 
 const sidebarOpen = ref(true)
 const infoModal = ref(null)
@@ -293,20 +295,22 @@ const error = store.slot('error')
 const model = store.slot('model')
 const PERMISSION_MODE_CYCLE = ['default', 'plan', 'acceptEdits', 'bypassPermissions']
 const permissionMode = store.slot('permissionMode')
-const   WORKSPACES_STORAGE_KEY = 'efrex:remembered-workspaces'
+const WORKSPACES_STORAGE_KEY = 'efrex:remembered-workspaces'
 const LAST_WORKSPACE_STORAGE_KEY = 'efrex:last-workspace'
 
-const readStoredWorkspaces = () => {
+const readStoredWorkspaces = () => {//缓存的工作区 应用缓存
   try {
     const raw = window.localStorage?.getItem(WORKSPACES_STORAGE_KEY)
     const parsed = raw ? JSON.parse(raw) : []
-    return Array.isArray(parsed) ? parsed.filter(item => typeof item === 'string' && item.trim()) : []
+    const workspaces = Array.isArray(parsed) ? uniqueWorkspaces(parsed) : []
+    window.localStorage?.setItem(WORKSPACES_STORAGE_KEY, JSON.stringify(workspaces))
+    return workspaces
   } catch {
     return []
   }
 }
 
-const readLastWorkspace = () => {
+const readLastWorkspace = () => {//上一个工作区
   try {
     return window.localStorage?.getItem(LAST_WORKSPACE_STORAGE_KEY) || ''
   } catch {
@@ -321,7 +325,7 @@ const historySessions = ref([])
 
 const rememberWorkspace = workspace => {
   if (!workspace) return
-  const next = [workspace, ...rememberedWorkspaces.value.filter(item => item !== workspace)].slice(0, 20)
+  const next = uniqueWorkspaces([workspace, ...rememberedWorkspaces.value]).slice(0, 20)
   rememberedWorkspaces.value = next
   try {
     window.localStorage?.setItem(WORKSPACES_STORAGE_KEY, JSON.stringify(next))
@@ -333,8 +337,9 @@ const knownProjects = computed(() => {
   const seen = new Set()
   const list = []
   const add = workspace => {
-    if (!workspace || seen.has(workspace)) return
-    seen.add(workspace)
+    const key = workspaceKey(workspace)
+    if (!workspace || seen.has(key)) return
+    seen.add(key)
     list.push({
       workspace,
       name: workspace.split(/[\\/]/).filter(Boolean).pop() || workspace
@@ -346,6 +351,7 @@ const knownProjects = computed(() => {
   return list
 })
 const activeSessionId = computed(() => current.value.id)
+const activeNewSession = computed(() => isUnstartedSession(current.value))
 const draft = store.slot('draft')
 const homeDraft = draft
 const chatAttachments = store.slot('attachments')
@@ -484,7 +490,7 @@ const handleGlobalKeydown = event => {
 }
 
 onMounted(async () => {
-  window.addEventListener('keydown', handleGlobalKeydown)
+  window.addEventListener('keydown', handleGlobalKeydown)//绑定快捷键
   unsubscribe = window.agent?.onEvent(payload => {
     if (payload.sessionKey) {
       store.onEvent(payload)

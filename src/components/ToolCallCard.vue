@@ -1,69 +1,114 @@
 <template>
-  <div class="step-tool" :class="{ expanded: tool.expanded }">
+  <div class="step-tool" :class="{ expanded: tool.expanded, 'is-error': tool.status === 'error' }">
     <button type="button" class="step-tool-row" :aria-expanded="!!tool.expanded" @click="tool.expanded = !tool.expanded">
-      <Icon :name="toolIcon" />
-      <span class="step-tool-summary" :class="{ running: tool.status === 'running' }" :title="summary">{{ summary }}</span>
+      <Icon :name="toolIcon" class="step-tool-lead-icon" :class="{ 'is-error': tool.status === 'error' }" />
+      <span v-if="rowFileParts" class="step-tool-summary step-tool-file-summary" :class="{ running: tool.status === 'running' }" :title="summary">
+        <span class="step-tool-action">{{ rowFileParts.action }}</span>
+        <span class="step-tool-filename">{{ rowFileParts.fileName }}</span>
+        <span v-if="rowFileParts.meta" class="step-tool-meta">{{ rowFileParts.meta }}</span>
+      </span>
+      <span v-else class="step-tool-summary" :class="{ running: tool.status === 'running' }" :title="summary">{{ summary }}</span>
+
       <span v-if="isDiffTool && (diffStats.additions || diffStats.removals)" class="step-tool-diff-stats">
         <span v-if="diffStats.additions" class="is-added">+{{ diffStats.additions }}</span>
         <span v-if="diffStats.removals" class="is-removed">-{{ diffStats.removals }}</span>
       </span>
+      <span v-else-if="rowBadge" class="step-tool-badge">{{ rowBadge }}</span>
+
       <span v-if="tool.status === 'running'" class="step-tool-status">执行中</span>
+      <span v-else-if="tool.status === 'error'" class="step-tool-status is-error">失败</span>
+      <span v-else-if="tool.status === 'cancelled'" class="step-tool-status">已停止</span>
       <Icon name="chevron-right" class="step-tool-chevron" />
     </button>
+
     <div class="accordion-panel" :class="{ 'is-open': tool.expanded }" :aria-hidden="!tool.expanded">
       <div class="accordion-inner">
         <div class="step-tool-details-wrap">
-          <div class="step-tool-details" :class="{ 'is-diff-card': isDiffTool }">
+          <div class="step-tool-details" :class="{ 'is-rich-card': isRichCard }">
             <div class="step-tool-detail-header">
-              <span>{{ detailTitle }}</span>
-              <button
-                v-if="canCopy"
-                type="button"
-                class="step-tool-copy"
-                :aria-label="copied ? '已复制' : '复制输出'"
-                :title="copied ? '已复制' : '复制输出'"
-                @click="copyResult"
-              >
-                <Icon :name="copied ? 'check' : 'copy'" />
-              </button>
+              <div class="step-tool-detail-title">
+                <Icon :name="toolIcon" class="detail-title-icon" />
+                <span>{{ detailTitle }}</span>
+                <span v-if="tool.status === 'running'" class="detail-status-pill is-running">执行中</span>
+                <span v-else-if="tool.status === 'error'" class="detail-status-pill is-error">失败</span>
+                <span v-else-if="tool.status === 'cancelled'" class="detail-status-pill">已停止</span>
+              </div>
+              <div class="step-tool-detail-actions">
+                <span v-if="isReplaceAll" class="tool-meta-chip">全部替换</span>
+                <span v-if="readRangeLabel" class="tool-meta-chip">{{ readRangeLabel }}</span>
+                <button
+                  v-if="canCopy"
+                  type="button"
+                  class="step-tool-copy"
+                  :aria-label="copied ? '已复制' : '复制内容'"
+                  :title="copied ? '已复制' : '复制内容'"
+                  @click="copyResult"
+                >
+                  <Icon :name="copied ? 'check' : 'copy'" />
+                </button>
+              </div>
             </div>
+
             <template v-if="kind === 'question'">
               <div v-for="item in parsedInput.questions || []" :key="item.question" class="tool-question">
                 <p>{{ item.question }}</p>
                 <div class="tool-answer-options">
-                  <span v-for="option in item.options || []" :key="option.label" :class="{ chosen: visibleResult.includes(option.label) }">{{ option.label }}</span>
+                  <span v-for="option in item.options || []" :key="option.label" :class="{ chosen: visibleResult.includes(option.label) }">
+                    <Icon v-if="visibleResult.includes(option.label)" name="check" class="option-check" />
+                    {{ option.label }}
+                  </span>
                 </div>
               </div>
               <p v-if="tool.result != null" class="tool-answer">{{ questionAnswer }}</p>
             </template>
+
             <template v-else>
               <div v-if="filePath" class="tool-file-path">
                 <Icon name="file" />
                 <code class="tool-file-path-text">{{ filePath }}</code>
-                <span v-if="isReplaceAll" class="tool-diff-tag">全部替换</span>
                 <span v-if="isDiffTool && (diffStats.additions || diffStats.removals)" class="tool-diff-stats">
                   <span v-if="diffStats.additions" class="is-added">+{{ diffStats.additions }}</span>
                   <span v-if="diffStats.removals" class="is-removed">-{{ diffStats.removals }}</span>
                 </span>
               </div>
-              <div v-if="command" class="step-tool-command"><span>{{ kind === 'shell' ? '$' : '⌕' }}</span><code>{{ command }}</code></div>
+
+              <div v-if="command" class="tool-command-box">
+                <span class="tool-command-sigil">{{ kind === 'shell' ? '$' : '⌕' }}</span>
+                <code class="tool-command-code">{{ command }}</code>
+              </div>
+
+              <div v-if="searchChips.length" class="tool-chips">
+                <span v-for="chip in searchChips" :key="chip" class="tool-meta-chip">{{ chip }}</span>
+              </div>
+
               <StructuredDiff
-                v-else-if="isDiffTool"
-                class="tool-structured-diff"
+                v-if="isDiffTool"
+                class="tool-rich-surface"
                 :hunks="diffHunks"
                 :file-path="filePath"
                 :dim="tool.status === 'running'"
                 :max-lines="50"
               />
-              <template v-else-if="filePath"></template>
-              <pre v-else-if="tool.input !== undefined" class="step-tool-input">{{ formattedInput }}</pre>
+
+              <HighlightedCode
+                v-else-if="showReadCode"
+                class="tool-rich-surface"
+                :code="readCodeInfo.code"
+                :file-path="filePath"
+                :start-line="readCodeInfo.startLine"
+                :max-lines="60"
+                :dim="tool.status === 'running'"
+              />
+
+              <pre v-else-if="!command && !filePath && tool.input !== undefined" class="tool-code-box is-input">{{ formattedInput }}</pre>
+
+              <div v-if="showErrorBox" class="tool-error-box">{{ visibleResult }}</div>
               <pre
-                v-if="showOutputBlock"
-                class="step-tool-output tool-result"
-                :class="{ waiting: tool.result == null, error: tool.status === 'error' }"
+                v-else-if="showOutputBlock"
+                class="tool-code-box"
+                :class="{ waiting: tool.result == null }"
               >{{ tool.result == null ? (tool.status === 'running' ? '等待结果…' : '已停止') : visibleResult }}</pre>
             </template>
-            <div v-if="tool.status === 'running'" class="step-tool-footer"><span>执行中</span></div>
           </div>
         </div>
       </div>
@@ -73,9 +118,11 @@
 
 <script setup>
 import { computed, ref } from 'vue'
+import HighlightedCode from './HighlightedCode.vue'
 import Icon from './Icon.vue'
 import StructuredDiff from './StructuredDiff.vue'
-import { createAddedFilePatch, createReplacePatch, summarizeHunks } from '../utils/structuredDiff.js'
+import { splitDisplayPath } from '../utils/fileDiffAggregate.js'
+import { countLines, createAddedFilePatch, createReplacePatch, summarizeHunks } from '../utils/structuredDiff.js'
 
 const props = defineProps({ tool: { type: Object, required: true } })
 const copied = ref(false)
@@ -110,6 +157,7 @@ const kind = computed(() => {
 const isDiffTool = computed(() => kind.value === 'write' || kind.value === 'edit')
 const isReplaceAll = computed(() => kind.value === 'edit' && Boolean(parsedInput.value.replace_all || props.tool.toolUseResult?.replaceAll))
 const toolIcon = computed(() => ({ question: 'chat', shell: 'terminal', edit: 'code', write: 'file', read: 'book', search: 'search' })[kind.value] || 'code')
+
 const detailTitle = computed(() => {
   if (kind.value === 'write') {
     if (props.tool.toolUseResult?.type === 'create') return '新建文件'
@@ -121,11 +169,22 @@ const detailTitle = computed(() => {
   }
   return ({ question: '问答', shell: '终端', read: '读取文件', search: '搜索' })[kind.value] || props.tool.name || '工具'
 })
-const filePath = computed(() => parsedInput.value.file_path || parsedInput.value.path || parsedInput.value.fileName || props.tool.toolUseResult?.filePath || '')
+
+const filePath = computed(() => parsedInput.value.file_path || parsedInput.value.path || parsedInput.value.fileName || props.tool.toolUseResult?.filePath || props.tool.toolUseResult?.file?.filePath || '')
 
 const command = computed(() => {
   const input = parsedInput.value
   return input.command || input.query || input.pattern || input.url || ''
+})
+
+const searchChips = computed(() => {
+  if (kind.value !== 'search') return []
+  const input = parsedInput.value
+  const chips = []
+  if (input.glob) chips.push(`文件 ${input.glob}`)
+  if (input.cwd) chips.push(input.cwd)
+  if (input.limit) chips.push(`前 ${input.limit} 条`)
+  return chips
 })
 
 const diffHunks = computed(() => {
@@ -158,6 +217,7 @@ const diffStats = computed(() => summarizeHunks(diffHunks.value))
 
 const cleanToolOutput = (text, isError) => {
   const raw = String(text ?? '')
+    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, '')
   if (!isError) return raw.replace(/<\/?tool_use_error>/gi, '').trim()
   return raw
     .replace(/<sandbox_violations(?:\s+[^>]*)?>[\s\S]*?<\/sandbox_violations>/gi, '')
@@ -181,9 +241,64 @@ const visibleResult = computed(() => {
   return cleanToolOutput(result, isError)
 })
 
+const stripReadLineNumbers = text => {
+  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n')
+  const numbered = lines.filter(line => /^\s*\d+→/.test(line))
+  if (!numbered.length || numbered.length < lines.length * 0.6) {
+    return { code: text, startLine: Number(parsedInput.value.offset) || 1 }
+  }
+  const firstMatch = lines[0]?.match(/^\s*(\d+)→/)
+  const startLine = firstMatch ? Number(firstMatch[1]) : (Number(parsedInput.value.offset) || 1)
+  return {
+    code: lines.map(line => line.replace(/^\s*\d+→/, '')).join('\n'),
+    startLine
+  }
+}
+
+const readCodeInfo = computed(() => {
+  if (kind.value !== 'read') return null
+  const fileObj = props.tool.toolUseResult?.file
+  if (fileObj && typeof fileObj.content === 'string') {
+    return {
+      code: fileObj.content,
+      startLine: Number(fileObj.startLine) || Number(parsedInput.value.offset) || 1,
+      lineCount: Number(fileObj.numLines) || countLines(fileObj.content)
+    }
+  }
+  if (!visibleResult.value) return null
+  const stripped = stripReadLineNumbers(visibleResult.value)
+  return {
+    code: stripped.code,
+    startLine: stripped.startLine,
+    lineCount: countLines(stripped.code)
+  }
+})
+
+const showReadCode = computed(() => (
+  kind.value === 'read'
+  && props.tool.status !== 'error'
+  && props.tool.result != null
+  && Boolean(readCodeInfo.value?.code)
+))
+
+const readRangeLabel = computed(() => {
+  if (kind.value !== 'read') return ''
+  const offset = Number(parsedInput.value.offset)
+  const limit = Number(parsedInput.value.limit)
+  if (offset > 0 && limit > 0) return `L${offset}–${offset + limit - 1}`
+  if (offset > 0) return `L${offset}+`
+  if (readCodeInfo.value?.lineCount) return `${readCodeInfo.value.lineCount} 行`
+  return ''
+})
+
+const isRichCard = computed(() => isDiffTool.value || showReadCode.value)
+
+const showErrorBox = computed(() => props.tool.status === 'error' && Boolean(visibleResult.value))
+
 const showOutputBlock = computed(() => {
-  if (!isDiffTool.value) return true
-  return props.tool.result == null || props.tool.status === 'error'
+  if (showErrorBox.value || showReadCode.value) return false
+  if (isDiffTool.value) return props.tool.result == null
+  return true
 })
 
 const canCopy = computed(() => (
@@ -192,34 +307,62 @@ const canCopy = computed(() => (
   || (kind.value === 'edit' && typeof parsedInput.value.new_string === 'string')
 ))
 
+const rowFileParts = computed(() => {
+  if (!filePath.value || !['read', 'write', 'edit'].includes(kind.value)) return null
+  const { fileName, dirPath } = splitDisplayPath(filePath.value)
+  if (!fileName) return null
+  const running = props.tool.status === 'running'
+  const actionMap = {
+    read: running ? '正在读取' : '读取',
+    write: running ? '正在写入' : '写入',
+    edit: running ? '正在编辑' : '编辑'
+  }
+  return {
+    action: actionMap[kind.value],
+    fileName,
+    meta: dirPath
+  }
+})
+
+const rowBadge = computed(() => {
+  if (props.tool.status === 'running' || props.tool.status === 'error') return ''
+  if (kind.value === 'read' && readCodeInfo.value?.lineCount) {
+    return `${readCodeInfo.value.lineCount} 行`
+  }
+  if (kind.value === 'search' && visibleResult.value) {
+    const lines = visibleResult.value.split('\n').filter(line => line.trim()).length
+    if (lines > 0 && lines <= 500) return `${lines} 条`
+  }
+  return ''
+})
+
 const summary = computed(() => {
   if (kind.value === 'question') return parsedInput.value.questions?.[0]?.question || '询问用户'
   const input = parsedInput.value
   const path = input.file_path || input.path || input.fileName
   const name = props.tool.name || '工具调用'
   if (/^glob$/i.test(name)) {
-    return compactSummary(name, [input.pattern, input.path && `于 ${input.path}`, input.cwd && `工作区 ${input.cwd}`].filter(Boolean).join(' · '))
+    return compactSummary('查找文件', [input.pattern, input.path && `于 ${input.path}`].filter(Boolean).join(' · '))
   }
   if (/^grep$/i.test(name)) {
-    return compactSummary(name, [input.pattern && `“${input.pattern}”`, input.path && `于 ${input.path}`, input.glob && `文件 ${input.glob}`].filter(Boolean).join(' · '))
+    return compactSummary('搜索代码', [input.pattern && `“${input.pattern}”`, input.path && `于 ${input.path}`].filter(Boolean).join(' · '))
   }
   if (/search/i.test(name)) {
-    return compactSummary(name, [input.query || input.search_query, input.limit && `前 ${input.limit} 条`].filter(Boolean).join(' · '))
+    return compactSummary('搜索', [input.query || input.search_query, input.limit && `前 ${input.limit} 条`].filter(Boolean).join(' · '))
   }
   if (/scrape|fetch/i.test(name)) {
-    return compactSummary(name, input.url || input.urls?.join(' · ') || input.query || '')
+    return compactSummary('抓取网页', input.url || input.urls?.join(' · ') || input.query || '')
   }
   const cmd = input.command || input.query || input.pattern
   let source = name
-  if (/^read$/i.test(source) && path) source = `${props.tool.status === 'running' ? '正在读取' : '已读取'} ${String(path).split(/[\\/]/).pop()}`
-  else if (cmd) source = String(cmd)
+  if (cmd) source = String(cmd)
   else if (path) source = `${source} ${path}`
   const line = String(source).replace(/\s+/g, ' ').trim()
   return line.length > 180 ? `${line.slice(0, 179)}…` : line
 })
 
 const compactSummary = (name, details) => {
-  const line = [name, details].filter(Boolean).join('  ·  ').replace(/\s+/g, ' ').trim()
+  const line = [name, details].filter(Boolean).join(' · ').replace(/\s+/g, ' ').trim()
   return line.length > 220 ? `${line.slice(0, 219)}…` : line
 }
 
@@ -232,6 +375,8 @@ const copyResult = async () => {
   } else if (kind.value === 'edit') {
     const edited = props.tool.toolUseResult?.newString ?? parsedInput.value.new_string
     if (typeof edited === 'string') textToCopy = edited
+  } else if (showReadCode.value && readCodeInfo.value?.code) {
+    textToCopy = readCodeInfo.value.code
   }
   try {
     await navigator.clipboard.writeText(textToCopy)
@@ -244,19 +389,123 @@ const copyResult = async () => {
 </script>
 
 <style scoped>
-/* Diff 类工具详情卡片固定头部，滚动交由内部 Diff 容器承接 */
-.step-tool-details.is-diff-card {
+/* 折叠行文件摘要排版 */
+.step-tool-lead-icon.is-error {
+  color: #d05252;
+}
+
+.step-tool-file-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.step-tool-action {
+  flex: none;
+  color: var(--soft);
+  font-size: 13px;
+}
+
+.step-tool-filename {
+  flex: none;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.step-tool-meta {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--soft);
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+
+.step-tool-badge {
+  flex: none;
+  color: var(--soft);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.step-tool-status.is-error {
+  color: #d05252;
+  font-weight: 500;
+}
+
+/* 富内容工具详情卡片固定头部，滚动交由内部容器承接 */
+.step-tool-details.is-rich-card {
   display: flex;
   max-height: 480px;
   flex-direction: column;
   overflow: hidden;
 }
 
+.step-tool-detail-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.detail-title-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--soft);
+}
+
+.step-tool-detail-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+/* 轻量状态与元信息标签 */
+.detail-status-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #eceef1;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.detail-status-pill.is-running {
+  background: #eaf2ff;
+  color: #2563eb;
+}
+
+.detail-status-pill.is-error {
+  background: #fcecef;
+  color: #d05252;
+}
+
+.tool-meta-chip {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: #eceef1;
+  color: #5b6370;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.tool-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 4px;
+}
+
+/* 问答类工具样式 */
 .tool-question p {
-  margin: 10px 0;
+  margin: 10px 0 8px;
   color: var(--text);
   font-size: 13px;
-  line-height: 1.6;
+  line-height: 1.65;
 }
 
 .tool-answer-options {
@@ -266,7 +515,10 @@ const copyResult = async () => {
 }
 
 .tool-answer-options span {
-  padding: 5px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
   border-radius: 7px;
   background: #eff0f2;
   color: #8b919a;
@@ -275,23 +527,35 @@ const copyResult = async () => {
 
 .tool-answer-options .chosen {
   background: #e4e8ed;
-  color: #343b46;
+  color: #24292f;
+  font-weight: 500;
+}
+
+.option-check {
+  width: 12px;
+  height: 12px;
+  color: #2e8b57;
 }
 
 .tool-answer {
-  margin: 12px 0 2px;
-  color: #606976;
-  font-size: 12px;
-  line-height: 1.7;
+  margin: 10px 0 2px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.65;
   overflow-wrap: anywhere;
 }
 
+/* 文件路径条 */
 .tool-file-path {
   display: flex;
   align-items: center;
   gap: 7px;
-  margin: 10px 0 8px;
-  color: #747d89;
+  margin: 8px 0;
+  color: #6b7280;
   font-size: 12px;
   overflow-wrap: anywhere;
 }
@@ -300,24 +564,46 @@ const copyResult = async () => {
   width: 14px;
   height: 14px;
   flex: none;
+  color: var(--soft);
 }
 
 .tool-file-path-text {
   min-width: 0;
   flex: 1;
+  font-family: var(--font-mono);
 }
 
-/* 变更行数统计徽标与替换标签 */
-.tool-diff-tag {
+/* 命令行与搜索语句卡片 */
+.tool-command-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 8px 0 6px;
+  padding: 8px 11px;
+  overflow-x: auto;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre;
+}
+
+.tool-command-sigil {
   flex: none;
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: #eceef1;
-  color: #5b6370;
-  font-size: 11px;
+  color: var(--soft);
+  user-select: none;
 }
 
-.tool-diff-stats {
+.tool-command-code {
+  font: inherit;
+}
+
+/* 变更行数统计 */
+.tool-diff-stats,
+.step-tool-diff-stats {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -339,28 +625,74 @@ const copyResult = async () => {
   font-weight: 600;
 }
 
-/* 折叠行右侧变更行数统计 */
-.step-tool-diff-stats {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  font-weight: 500;
+.tool-rich-surface {
+  min-height: 0;
+  margin: 2px 0;
 }
 
-.tool-structured-diff {
-  margin: 4px 0 2px;
-}
-
-.tool-result {
-  max-height: 240px;
-  margin-top: 8px;
+/* 通用代码/输出白底滚动框 */
+.tool-code-box {
+  max-height: 260px;
+  margin: 6px 0 2px;
+  padding: 9px 11px;
   overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre;
 }
 
-.tool-result.error {
-  color: var(--danger);
+.tool-code-box.is-input {
+  max-height: 140px;
+  color: var(--muted);
+}
+
+.tool-code-box.waiting {
+  color: var(--soft);
+}
+
+.tool-code-box::-webkit-scrollbar,
+.tool-command-box::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+.tool-code-box::-webkit-scrollbar-track,
+.tool-command-box::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.tool-code-box::-webkit-scrollbar-thumb,
+.tool-command-box::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.14);
+  background-clip: content-box;
+}
+
+.tool-code-box::-webkit-scrollbar-thumb:hover,
+.tool-command-box::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 23, 42, 0.28);
+  background-clip: content-box;
+}
+
+/* 柔和浅红错误提示卡 */
+.tool-error-box {
+  margin: 8px 0 2px;
+  padding: 9px 11px;
+  border: 1px solid rgba(208, 82, 82, 0.16);
+  border-radius: 8px;
+  background: #fdf2f3;
+  color: #b93838;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 </style>

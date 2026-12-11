@@ -29,7 +29,8 @@ let quitting = false
 let pendingFocus = null
 const draftFlushWaiters = new Map()
 const manager = new SessionProcessManager({
-  loadHistory: async session => ({ ...await loadDesktopSession(session.workspace, session.id), model: readDesktopConnection(session.workspace).model }),
+  loadHistory: async session =>
+    ({ ...await loadDesktopSession(session.workspace, session.id), model: readDesktopConnection(session.workspace).model }),
   onChange: (session, event) => {
     if (['submitted', 'status', 'done', 'cancelled', 'error', 'exit', 'session_active', 'permission_mode'].includes(event.type)) {
       try { repository?.checkpoint([...manager.sessions.values()]) }
@@ -50,13 +51,14 @@ const manager = new SessionProcessManager({
     }
   }
 })
-manager.subscribe(envelope => {
+manager.subscribe(envelope => {//manager 以后产生事件时，才会执行这里  主进程向 manager 订阅事件
+  //之后 manager 产生事件，才会调用这个回调；回调再遍历当时存在的窗口，用 webContents.send() 发出去  接收方是各窗口的 renderer
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.webContents.isDestroyed()) win.webContents.send('agent:event', envelope)
   }
 })
 
-const showWindow = key => {
+const showWindow = key => {//打开应用窗口，并在提供会话 key 时定位到那个会话
   let win = BrowserWindow.getAllWindows()[0]
   if (!win) { pendingFocus = key; win = createWindow() }
   if (win.isMinimized()) win.restore()
@@ -102,7 +104,7 @@ const loadRememberedWorkspaces = () => {
   } catch {}
 }
 
-const persistWorkspace = resolved => {
+const persistWorkspace = resolved => {//持久化工作区 ，保存到workspaces.json中，最多保存30个工作区
   if (!resolved) return
   rememberedWorkspaces.add(resolved)
   try {
@@ -147,7 +149,7 @@ const createWindow = () => {
       win.hide() }
   })
   win.webContents.once('destroyed', () => {
-    selectedPaths.delete(win.webContents.id); 
+    selectedPaths.delete(win.webContents.id);
     selectedWorkspaces.delete(win.webContents.id);
     historySessions.delete(win.webContents.id) }
     )
@@ -243,7 +245,10 @@ const targetSession = (event, payload) => {
 ipcMain.handle('agent:create', (event, payload = {}) => {
   if (quitting) throw new Error('应用正在退出')
   const workspace = authorizeWorkspace(event.sender.id, payload.workspace)
-  const session = manager.create(workspace)
+  const session = manager.openDraft(workspace, key => {
+    const draft = repository.drafts[key]
+    return !!(draft?.text || draft?.attachments?.length)
+  })
   repository.checkpoint([...manager.sessions.values()])
   return structuredClone(session)
 })
@@ -379,9 +384,9 @@ ipcMain.handle('file:read-image-preview', (event, filePath) => {
 })
 
 ipcMain.handle('clipboard:read', event => {
-  const image = clipboard.readImage()
+  const image = clipboard.readImage()//读取剪切板图片
   if (image && !image.isEmpty()) {
-    const pngBuffer = image.toPNG()
+    const pngBuffer = image.toPNG()//toPNG() 方法将图像转换为 PNG 格式的 Buffer 对象
     if (pngBuffer.length && pngBuffer.length <= MAX_DESKTOP_IMAGE_FILE_BYTES) {
       const base64 = pngBuffer.toString('base64')
       return {
@@ -404,5 +409,5 @@ ipcMain.handle('clipboard:read', event => {
   return null
 })
 
-// The tray owns application lifetime; closing a window never stops workers.
+// 托盘拥有使用寿命；关上窗户永远不会阻止worker的脚步。
 app.on('window-all-closed', () => {})

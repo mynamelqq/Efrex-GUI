@@ -20,12 +20,12 @@ export class SessionRepository {
     } catch { /* First launch or an unreadable previous snapshot. */ }
   }
 
-  encodeDraft(draft) {
+  encodeDraft(draft) {//加密
     return {
-      text: String(draft.text || '').slice(0, 50000), revision: draft.revision || 0,
+      text: String(draft.text || '').slice(0, 100000), revision: draft.revision || 0,
       attachments: (draft.attachments || []).map(item => {
         const saved = { id: item.id, kind: item.kind, name: item.name, path: item.path || null, mediaType: item.mediaType || '', needsReauthorize: !!item.path }
-        if (!item.path && item.kind === 'image') {
+        if (!item.path && item.kind === 'image') {//写入图片缓存，避免重复保存同一张图  这里只保留assetId，恢复时再读图片
           // 用内容哈希做文件名，重复保存同一张图时只留一份缓存。
           const data = item.base64 || item.dataUrl?.split(',')[1]
           if (!data && /^[a-f0-9]{64}$/.test(item.assetId || '')) {
@@ -44,7 +44,7 @@ export class SessionRepository {
     }
   }
 
-  decodeDraft(draft) {
+  decodeDraft(draft) {//解密
     return {
       ...draft,
       attachments: (draft.attachments || []).map(item => {
@@ -60,23 +60,28 @@ export class SessionRepository {
   saveDraft(key, draft) {
     // 拒绝较旧的异步保存结果，避免它覆盖用户刚输入的新草稿。
     if ((this.drafts[key]?.revision || 0) > (draft.revision || 0)) return
-    this.drafts[key] = this.encodeDraft(draft)
+    this.drafts[key] = this.encodeDraft(draft)//先加密对应草稿更新草稿数组，再刷判新到磁盘，避免退出时丢失草稿。
     this.flush()
   }
 
-  checkpoint(sessions) {
+  checkpoint(sessions) {//保留检查点
     // 退出时记录会话元数据；排队或启动中的提交另存为草稿，重启后由用户决定是否继续。
     this.sessions = sessions.map(session => ({
-      id: session.id, workspace: session.workspace, sessionKey: session.sessionKey,
-      title: session.title, date: session.date, persisted: session.persisted,
-      status: session.status, permissionMode: session.permissionMode,
+      id: session.id,
+      workspace: session.workspace,
+      sessionKey: session.sessionKey,
+      title: session.title,
+      date: session.date,
+      persisted: session.persisted,
+      status: session.status,
+      permissionMode: session.permissionMode,
       pending: ['queued', 'starting'].includes(session.status) && session.pendingSubmission
         ? this.encodeDraft(session.pendingSubmission.rawDraft || { text: session.pendingSubmission.text, attachments: [] }) : null
     }))
     this.flush()
   }
 
-  recoverDrafts() {
+  recoverDrafts() {//开机重启后恢复会话间的草稿
     const result = Object.fromEntries(Object.entries(this.drafts).map(([key, value]) => [key, this.decodeDraft(value)]))
     for (const session of this.sessions) {
       if (!session.pending) continue
@@ -93,14 +98,14 @@ export class SessionRepository {
     return result
   }
 
-  snapshotDrafts() {
+  snapshotDrafts() {//当前草稿快照返回
     return Object.fromEntries(Object.entries(this.drafts).map(([key, value]) => [key, this.decodeDraft(value)]))
   }
 
-  flush() {
+  flush() {//写sessions和drafts 全量写入有点慢 有优化空间
     // 先写临时文件再原子替换，防止退出或崩溃留下半份 JSON。
-    const temporary = `${this.file}.tmp`
-    fs.writeFileSync(temporary, JSON.stringify({ version: 1, drafts: this.drafts, sessions: this.sessions }), 'utf8')
+    const temporary = `${this.file}.tmp`//后缀.tmp文件
+    fs.writeFileSync(temporary, JSON.stringify({ version: 1, drafts: this.drafts, sessions: this.sessions }), 'utf8')//写入，版本为1
     fs.renameSync(temporary, this.file)
   }
 
