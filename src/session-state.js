@@ -10,7 +10,7 @@ export function createSessionState(metadata) {
     ...metadata, status: 'idle', runId: null, seq: 0, messages: [], tasks: [],
     permissionQueue: [], questionQueue: [], question: null, answerValues: {}, error: '',
     permissionMode: 'default', model: '', loaded: false, unread: false,
-    draft: '', attachments: [], scrollTop: 0, autoScroll: true
+    draft: '', attachments: [], queuedMessages: [], scrollTop: 0, autoScroll: false
   }
 }
 
@@ -39,6 +39,8 @@ export function reduceSessionEvent(session, envelope) {
   }
   if (payload.type === 'permission_mode') session.permissionMode = payload.mode
   if (payload.type === 'history_loaded') {
+    session.title = payload.title || session.title
+    session.branchOrigin = payload.branchOrigin || null
     session.messages = restoreConversation(payload.messages)
     session.permissionMode = payload.permissionMode || session.permissionMode
     session.model = payload.model || session.model

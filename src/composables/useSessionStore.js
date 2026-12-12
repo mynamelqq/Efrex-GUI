@@ -1,5 +1,6 @@
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onScopeDispose, reactive, ref, watch } from 'vue'
 import { activeStatuses, createSessionState, reduceSessionEvent } from '../session-state.js'
+import { useMessageQueue } from './useMessageQueue.js'
 
 const unreadEventTypes = new Set([
   'submitted', 'event', 'text', 'reasoning', 'step_start', 'tool_call', 'tool_result',
@@ -22,6 +23,26 @@ export function useSessionStore(api) {
   let timer
   let revision = Date.now()
   let navigationSequence = 0
+  let warmupTimer
+
+  watch(selectedKey, key => {
+    if (!ready || !api.saveSelection) return
+    void api.saveSelection({ sessionKey: key }).catch(error => {
+      entries.get(key).error = `会话选择保存失败：${error.message}`
+    })
+  }, { flush: 'sync' })
+
+  // 停留在当前会话后预热，快速切换时合并请求；输入也可唤醒已回收的进程。
+  watch(() => [initialized.value, selectedKey.value, !!(current.value?.draft || current.value?.attachments.length)], () => {
+    clearTimeout(warmupTimer)
+    const target = current.value
+    if (!initialized.value || !target?.id || activeStatuses.has(target.status) || !api.warmup) return
+    warmupTimer = setTimeout(() => {
+      if (selectedKey.value !== target.sessionKey || activeStatuses.has(target.status)) return
+      void api.warmup({ sessionKey: target.sessionKey }).catch(() => {})
+    }, 200)
+  })
+  onScopeDispose(() => clearTimeout(warmupTimer))
 
   const install = snapshot => {
     const old = entries.get(snapshot.sessionKey)
@@ -29,7 +50,7 @@ export function useSessionStore(api) {
     const target = entries.get(snapshot.sessionKey)
     if (snapshot.seq >= target.seq) {
       // IPC 快照更新运行状态，但保留 renderer 正在编辑的本地字段。
-      const local = { draft: target.draft, attachments: target.attachments, answerValues: target.answerValues, autoScroll: target.autoScroll, scrollTop: target.scrollTop }
+      const local = { draft: target.draft, attachments: target.attachments, queuedMessages: target.queuedMessages, answerValues: target.answerValues, autoScroll: target.autoScroll, scrollTop: target.scrollTop }
       Object.assign(target, snapshot, local)
     }
     // 新会话快照到达前先缓存的事件，在此按序补回。
@@ -114,22 +135,24 @@ export function useSessionStore(api) {
     finally { loading.delete(key) }
   }
 
-  const send = async (target, payload) => {
+  const dispatch = async (target, payload, rawDraft = { text: target.draft, attachments: target.attachments }, consumeDraft = true) => {
     if (activeStatuses.has(target.status) || sending.has(target.sessionKey)) return false
-    if (target.attachments.some(item => item.needsReauthorize || item.missing)) {
+    if (rawDraft.attachments.some(item => item.needsReauthorize || item.missing)) {
       target.error = '请重新选择失效的附件，或移除后发送'
       return false
     }
-    const draftText = target.draft
-    const attachmentIds = new Set(target.attachments.map(item => item.id))
+    const draftText = rawDraft.text
+    const attachmentIds = new Set(rawDraft.attachments.map(item => item.id))
     // 保存提交时的草稿快照；发送成功后只清除这次提交的内容。
-    const rawDraft = JSON.parse(JSON.stringify({ text: draftText, attachments: target.attachments }))
+    rawDraft = JSON.parse(JSON.stringify(rawDraft))
     sending.add(target.sessionKey)
     target.error = ''
     try {
       await api.send({ ...payload, sessionKey: target.sessionKey, submissionId: crypto.randomUUID(), rawDraft })
-      if (target.draft === draftText) target.draft = ''
-      target.attachments = target.attachments.filter(item => !attachmentIds.has(item.id))
+      if (consumeDraft) {
+        if (target.draft === draftText) target.draft = ''
+        target.attachments = target.attachments.filter(item => !attachmentIds.has(item.id))
+      }
       await nextTick()
       await flushDrafts()
       return true
@@ -137,9 +160,11 @@ export function useSessionStore(api) {
     finally { sending.delete(target.sessionKey) }
   }
 
+  const { send, sendQueuedNow, removeQueuedMessage, editQueuedMessage } = useMessageQueue({ api, entries, sending, dispatch })
+
   const slot = field => computed({ get: () => current.value[field], set: value => { current.value[field] = value } })
   return {
-    entries, selectedKey, current, initialized, initialize, onEvent, install, create, select, send, flushDrafts, slot,
+    entries, selectedKey, current, initialized, initialize, onEvent, install, create, select, send, sendQueuedNow, removeQueuedMessage, editQueuedMessage, flushDrafts, slot,
     busy: computed(() => activeStatuses.has(current.value.status) || sending.has(selectedKey.value)),
     sessionLoading: computed(() => loading.has(selectedKey.value)),
     sessions: computed(() => [...entries.values()].filter(session => session.workspace && (session.title || session.draft || session.attachments.length)).map(session => ({ ...session, title: session.title || session.draft.split('\n')[0].slice(0, 80) || '新任务' })))

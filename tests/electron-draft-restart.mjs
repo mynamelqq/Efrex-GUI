@@ -27,7 +27,7 @@ void (async () => {
   const restored = await win.webContents.executeJavaScript(`(async () => {
     const snapshot = await window.agent.snapshot()
     const draft = Object.values(snapshot.drafts).find(item => item.text === '历史草稿')
-    return { draft, text: document.querySelector('.chat-compose textarea')?.value, invalidCount: document.querySelectorAll('.attachment-chip small').length, active: snapshot.sessions.some(session => ['queued', 'starting', 'running', 'waiting'].includes(session.status)) }
+    return { draft, text: document.querySelector('.chat-compose textarea')?.value, invalidCount: document.querySelectorAll('.attachment-chip .attachment-reselect').length, active: snapshot.sessions.some(session => ['queued', 'starting', 'running', 'waiting'].includes(session.status)) }
   })()`)
   assert.equal(restored.text, '历史草稿')
   assert.equal(restored.draft.attachments[0].kind, 'image')

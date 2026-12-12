@@ -6,7 +6,7 @@ import { SessionProcessManager, sessionKey } from '../desktop/session-manager.js
 const tick = () => new Promise(resolve => setImmediate(resolve))
 const payload = text => ({ text, submissionId: randomUUID() })
 
-function fixture(options = {}) {
+function fixture({ workerReady = Promise.resolve(), ...options } = {}) {
   const processes = new Map()
   let live = 0
   let peak = 0
@@ -17,7 +17,7 @@ function fixture(options = {}) {
       live++
       peak = Math.max(peak, live)
       const process = {
-        emit, crash, commands: [], ready: Promise.resolve(), stopped: false,
+        emit, crash, commands: [], ready: typeof workerReady === 'function' ? workerReady() : workerReady, stopped: false,
         async command(type, data) {
           this.commands.push({ type, data })
           if (type === 'cancel') emit({ type: 'cancelled' })
@@ -160,5 +160,129 @@ test('history loading and resumed worker initialization finish before send; cano
     assert.deepEqual(order, ['history'])
     assert.deepEqual(commands.map(command => command.type), ['initialize', 'set_permission_mode', 'send'])
     assert.equal(commands[0].data.resume, true)
+  } finally { await manager.shutdown() }
+})
+
+test('warmup restores history once without submitting, changing activity or creating messages', async () => {
+  const { manager, processes } = fixture()
+  try {
+    const session = manager.create(process.cwd(), randomUUID(), true)
+    session.date = '2020-01-01T00:00:00Z'
+    session.title = 'History'
+    assert.deepEqual(await Promise.all([manager.warmup(session.sessionKey), manager.warmup(session.sessionKey)]), [true, true])
+    const worker = processes.get(session.sessionKey)
+    assert.equal(processes.size, 1)
+    assert.deepEqual(worker.commands.map(command => command.type), ['initialize'])
+    assert.equal(worker.commands[0].data.resume, true)
+    assert.equal(session.messages.length, 1)
+    assert.equal(session.runId, null)
+    assert.equal(session.status, 'idle')
+    assert.equal(session.date, '2020-01-01T00:00:00Z')
+    assert.equal(session.title, 'History')
+    await manager.send(session.sessionKey, payload('continue'))
+    await tick()
+    assert.equal(worker.commands.filter(command => command.type === 'initialize').length, 1)
+    assert.equal(worker.commands.at(-1).type, 'send')
+  } finally { await manager.shutdown() }
+})
+
+test('sending during warmup shares startup and applies the latest permission mode', async () => {
+  let ready
+  const { manager, processes } = fixture({ workerReady: new Promise(resolve => { ready = resolve }) })
+  try {
+    const session = manager.create(process.cwd())
+    const warming = manager.warmup(session.sessionKey)
+    await tick()
+    const worker = processes.get(session.sessionKey)
+    await manager.send(session.sessionKey, payload('first'))
+    await manager.setPermissionMode(session.sessionKey, 'plan')
+    assert.equal(session.status, 'starting')
+    assert.equal(worker.commands.length, 0)
+    ready()
+    await warming
+    await tick()
+    assert.equal(processes.size, 1)
+    assert.deepEqual(worker.commands.map(command => command.type), ['initialize', 'set_permission_mode', 'send'])
+    assert.equal(worker.commands[1].data.mode, 'plan')
+  } finally { ready(); await manager.shutdown() }
+})
+
+test('cancelling a submission during warmup prevents a late send', async () => {
+  let ready
+  const { manager, processes } = fixture({ workerReady: new Promise(resolve => { ready = resolve }) })
+  try {
+    const session = manager.create(process.cwd())
+    const warming = manager.warmup(session.sessionKey)
+    await tick()
+    const worker = processes.get(session.sessionKey)
+    await manager.send(session.sessionKey, payload('cancel me'))
+    await manager.cancel(session.sessionKey, session.runId)
+    ready()
+    assert.equal(await warming, false)
+    await tick()
+    assert.equal(worker.stopped, true)
+    assert.equal(worker.commands.some(command => command.type === 'send'), false)
+    assert.equal(session.status, 'idle')
+  } finally { ready(); await manager.shutdown() }
+})
+
+test('warmup replaces only speculative workers and respects running tasks and the worker limit', async () => {
+  const { manager, processes, peak } = fixture({ maxWorkers: 1 })
+  try {
+    const a = manager.create(process.cwd())
+    const b = manager.create(process.cwd())
+    await manager.warmup(a.sessionKey)
+    const first = processes.get(a.sessionKey)
+    await manager.warmup(b.sessionKey)
+    assert.equal(first.stopped, true)
+    const second = processes.get(b.sessionKey)
+    await manager.send(b.sessionKey, payload('working'))
+    await tick()
+    assert.equal(await manager.warmup(a.sessionKey), false)
+    assert.equal(second.stopped, false)
+    await manager.send(a.sessionKey, payload('queued'))
+    assert.equal(a.status, 'queued')
+    second.emit({ type: 'done' })
+    await tick()
+    await tick()
+    assert.equal(a.status, 'running')
+    assert.equal(peak(), 1)
+  } finally { await manager.shutdown() }
+})
+
+test('failed speculative startup leaves the draft usable and the next submission retries', async () => {
+  let rejectReady
+  let attempts = 0
+  const failedReady = new Promise((_resolve, reject) => { rejectReady = reject })
+  const { manager, processes } = fixture({ workerReady: () => ++attempts === 1 ? failedReady : Promise.resolve() })
+  try {
+    const session = manager.create(process.cwd())
+    const warming = manager.warmup(session.sessionKey)
+    await tick()
+    const worker = processes.get(session.sessionKey)
+    rejectReady(new Error('startup failed'))
+    assert.equal(await warming, false)
+    assert.equal(worker.stopped, true)
+    assert.equal(session.error, '')
+    assert.equal(session.status, 'idle')
+    await manager.send(session.sessionKey, payload('retry'))
+    await tick()
+    assert.notEqual(processes.get(session.sessionKey), worker)
+    assert.equal(session.status, 'running')
+  } finally { await manager.shutdown() }
+})
+
+test('unused warmup workers are reclaimed after the idle timeout', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { manager, processes } = fixture({ idleMs: 100 })
+  try {
+    const session = manager.create(process.cwd())
+    await manager.warmup(session.sessionKey)
+    const worker = processes.get(session.sessionKey)
+    t.mock.timers.tick(100)
+    await tick()
+    assert.equal(worker.stopped, true)
+    assert.equal(manager.workers.size, 0)
+    assert.equal(session.status, 'idle')
   } finally { await manager.shutdown() }
 })

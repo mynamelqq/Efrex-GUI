@@ -10,12 +10,14 @@ export class SessionRepository {
     this.file = path.join(directory, 'sessions.json')
     this.drafts = {}
     this.sessions = []
+    this.selectedKey = null
     fs.mkdirSync(this.assets, { recursive: true })
     try {
       const saved = JSON.parse(fs.readFileSync(this.file, 'utf8'))
       if (saved.version === 1) {
         this.drafts = saved.drafts || {}
         this.sessions = saved.sessions || []
+        this.selectedKey = typeof saved.selectedKey === 'string' ? saved.selectedKey : null
       }
     } catch { /* First launch or an unreadable previous snapshot. */ }
   }
@@ -81,6 +83,12 @@ export class SessionRepository {
     this.flush()
   }
 
+  saveSelection(key, sessions) {
+    this.selectedKey = key
+    // 历史会话可能刚被打开；一并保存索引，确保重启时能找到该选择。
+    this.checkpoint(sessions)
+  }
+
   recoverDrafts() {//开机重启后恢复会话间的草稿
     const result = Object.fromEntries(Object.entries(this.drafts).map(([key, value]) => [key, this.decodeDraft(value)]))
     for (const session of this.sessions) {
@@ -105,7 +113,7 @@ export class SessionRepository {
   flush() {//写sessions和drafts 全量写入有点慢 有优化空间
     // 先写临时文件再原子替换，防止退出或崩溃留下半份 JSON。
     const temporary = `${this.file}.tmp`//后缀.tmp文件
-    fs.writeFileSync(temporary, JSON.stringify({ version: 1, drafts: this.drafts, sessions: this.sessions }), 'utf8')//写入，版本为1
+    fs.writeFileSync(temporary, JSON.stringify({ version: 1, drafts: this.drafts, sessions: this.sessions, selectedKey: this.selectedKey }), 'utf8')//写入，版本为1
     fs.renameSync(temporary, this.file)
   }
 

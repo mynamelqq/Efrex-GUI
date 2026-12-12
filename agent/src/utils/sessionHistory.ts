@@ -14,17 +14,20 @@ export type DesktopSession = {
   date: string
 }
 
-const readHeader = async (filePath: string) => {
+export const readDesktopSessionHeader = async (filePath: string) => {
   const stream = createReadStream(filePath, { encoding: 'utf8' })
   const rl = createInterface({ input: stream, crlfDelay: Infinity })
   let workspace = ''
   let title = ''
+  let customTitle = ''
   try {
     for await (const line of rl) {
       if (!line.trim()) continue
       let entry: Record<string, any>
       try { entry = JSON.parse(line) } catch { continue }
+      if (entry.type === 'custom-title' && typeof entry.customTitle === 'string') customTitle = entry.customTitle
       if (!workspace && typeof entry.cwd === 'string') workspace = resolve(entry.cwd)
+      if (title) continue
       if (entry.type !== 'user' || entry.isMeta || entry.isVisibleInTranscriptOnly) continue
       const content = entry.message?.content
       if (Array.isArray(content) && content.some(block => block.type === 'tool_result')) continue
@@ -35,10 +38,9 @@ const readHeader = async (filePath: string) => {
           : ''
       const cleaned = cleanImageAttachmentMetaText(rawText)
       const hasImage = Array.isArray(content) && content.some(block => block.type === 'image')
-      title = cleaned.split('\n')[0].trim().slice(0, 80) || (hasImage ? '图片分析' : '')
-      if (workspace && title) break
+      title = customTitle || cleaned.split('\n')[0].trim().slice(0, 80) || (hasImage ? '图片分析' : '')
     }
-    return { workspace, title }
+    return { workspace, title: customTitle || title }
   } finally {
     rl.close()
     stream.destroy()
@@ -74,7 +76,7 @@ export async function loadDesktopHistory(limitPerProject = 20, maxSessions = 100
   for (const candidate of candidates) {
     if (sessions.length >= maxSessions) break
     let header
-    try { header = await readHeader(candidate.filePath) }
+    try { header = await readDesktopSessionHeader(candidate.filePath) }
     catch { continue }
     if (!header.workspace || !header.title) continue
     const key = `${process.platform === 'win32' ? header.workspace.toLowerCase() : header.workspace}:${candidate.id}`
@@ -99,7 +101,7 @@ export async function loadDesktopSession(workspace: string, sessionId: string) {
     if (!project.isDirectory()) continue
     const filePath = join(projectsDir, project.name, `${sessionId}.jsonl`)
     let header
-    try { header = await readHeader(filePath) } catch { continue }
+    try { header = await readDesktopSessionHeader(filePath) } catch { continue }
     if (normalized(header.workspace) !== normalized(workspace)) continue
     const stream = createReadStream(filePath, { encoding: 'utf8' })
     const rl = createInterface({ input: stream, crlfDelay: Infinity })
@@ -174,7 +176,18 @@ export async function loadDesktopSession(workspace: string, sessionId: string) {
       }
       selected = expanded
     }
-    return { messages: projectDesktopMessages(selected), permissionMode }
+    const forked = selected.findLast(record => record.type === 'assistant' && record.forkedFrom?.sessionId)
+    let branchOrigin
+    if (forked && validateUuid(forked.forkedFrom.sessionId)) {
+      const sourceId = forked.forkedFrom.sessionId
+      let sourceTitle = sourceId
+      try {
+        const source = await readDesktopSessionHeader(join(projectsDir, project.name, `${sourceId}.jsonl`))
+        sourceTitle = source.title || sourceId
+      } catch { /* Source may have been deleted; retain its ID. */ }
+      branchOrigin = { sessionId: sourceId, title: sourceTitle, messageUuid: forked.uuid }
+    }
+    return { messages: projectDesktopMessages(selected), permissionMode, title: header.title, branchOrigin }
   }
   throw new Error('找不到该项目的会话记录')
 }

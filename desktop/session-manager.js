@@ -16,13 +16,15 @@ export function sessionKey(workspace, id) {
 }
 
 export class SessionProcessManager {
-  constructor({ loadHistory, transport = createWorkerTransport, maxWorkers = 4, idleMs = 60000, onChange = () => {} } = {}) {
+  // 保留短暂离开后的会话进程，减少冷启动；满载时仍优先回收空闲进程。
+  constructor({ loadHistory, transport = createWorkerTransport, maxWorkers = 4, idleMs = 10 * 60 * 1000, onChange = () => {} } = {}) {
     this.sessions = new Map()
     this.workers = new Map()
     this.subscribers = new Set()
     this.submissions = new Map()
     this.queue = []
     this.loads = new Map()
+    this.warmupTarget = null
     this.loadHistory = loadHistory
     this.transport = transport
     this.maxWorkers = maxWorkers
@@ -160,49 +162,93 @@ export class SessionProcessManager {
     } finally { this.draining = false }
   }
 
+  scheduleIdle(session, handle) {
+    clearTimeout(handle.idleTimer)
+    handle.idleTimer = setTimeout(() => {
+      if (!activeStatuses.has(session.status)) void this.retire(session.sessionKey).then(() => this.drain())
+    }, this.idleMs)
+    handle.idleTimer.unref?.()
+  }
+
+  createWorker(session, speculative = false) {
+    const key = session.sessionKey
+    const handle = { transport: null, idleTimer: null, initialized: false, initialization: null, speculative }
+    this.workers.set(key, handle)
+    try {
+      handle.transport = this.transport(session, event => {
+        if (this.workers.get(key) !== handle || handle.retiring || (event.runId && event.runId !== session.runId)) return
+        if (event.type === 'session_active') session.persisted = true
+        this.emit(session, event)
+        if (event.type === 'permission_request' || event.type === 'question_request') this.emit(session, { type: 'status', status: 'waiting' })
+        if (['permission_resolved', 'question_resolved'].includes(event.type) && activeStatuses.has(session.status)) this.emit(session, { type: 'status', status: session.permissionQueue.length || session.question ? 'waiting' : 'running' })
+        if (['done', 'cancelled', 'error'].includes(event.type)) {
+          session.pendingSubmission = null
+          this.scheduleIdle(session, handle)
+          void this.drain()
+        }
+      }, error => {
+        if (this.workers.get(key) !== handle) return
+        clearTimeout(handle.idleTimer)
+        this.workers.delete(key)
+        // 预热失败不把尚未发送的草稿标为任务失败，发送时可重新启动。
+        if (!handle.speculative || activeStatuses.has(session.status)) this.emit(session, { type: 'exit', message: error.message })
+        void this.drain()
+      })
+      return handle
+    } catch (error) {
+      this.workers.delete(key)
+      throw error
+    }
+  }
+
+  initializeWorker(session, handle) {
+    // 发送与预热共享初始化，避免重复恢复历史或在恢复中发送。
+    if (!handle.initialization) handle.initialization = (async () => {
+      await handle.transport.ready
+      if (this.closing || handle.retiring || this.workers.get(session.sessionKey) !== handle) throw new Error('Agent 已停止')
+      await handle.transport.command('initialize', { sessionId: session.id, resume: session.persisted })
+      handle.initialized = true
+    })()
+    return handle.initialization
+  }
+
+  async warmup(key) {
+    this.warmupTarget = key
+    if (this.closing) return false
+    const session = this.get(key)
+    let handle
+    try {
+      await this.load(key)
+      if (this.closing || this.warmupTarget !== key || activeStatuses.has(session.status) || this.queue.length) return false
+      // 只为最近打开的会话保留一个预热进程，正式任务始终优先。
+      const obsolete = [...this.workers].filter(([candidate, worker]) =>
+        candidate !== key && worker.speculative && !activeStatuses.has(this.get(candidate).status)
+      )
+      await Promise.all(obsolete.map(([candidate]) => this.retire(candidate)))
+      if (this.closing || this.warmupTarget !== key || activeStatuses.has(session.status) || this.queue.length) return false
+      handle = this.workers.get(key)
+      if (handle?.retiring || (!handle && this.workers.size >= this.maxWorkers)) return false
+      handle ||= this.createWorker(session, true)
+      await this.initializeWorker(session, handle)
+      if (handle.retiring || this.workers.get(key) !== handle) return false
+      if (!activeStatuses.has(session.status)) this.scheduleIdle(session, handle)
+      return true
+    } catch {
+      if (handle?.speculative && !activeStatuses.has(session.status) && this.workers.get(key) === handle) await this.retire(key)
+      return false
+    }
+  }
+
   async launch(session) {
     const key = session.sessionKey
     const runId = session.runId
-    const desiredMode = session.permissionMode
-    let handle = this.workers.get(key)
     try {
-      if (!handle) {
-        // 每个会话按需创建自己的 worker，切换界面不会影响它。
-        handle = { transport: null, idleTimer: null, initialized: false }
-        this.workers.set(key, handle)
-        handle.transport = this.transport(session, event => {
-          if (this.workers.get(key) !== handle || (event.runId && event.runId !== session.runId)) return
-          if (event.type === 'session_active') session.persisted = true
-          this.emit(session, event)
-          if (event.type === 'permission_request' || event.type === 'question_request') this.emit(session, { type: 'status', status: 'waiting' })
-          if (['permission_resolved', 'question_resolved'].includes(event.type) && activeStatuses.has(session.status)) this.emit(session, { type: 'status', status: session.permissionQueue.length || session.question ? 'waiting' : 'running' })
-          if (['done', 'cancelled', 'error'].includes(event.type)) {
-            session.pendingSubmission = null
-            // 任务结束后短暂复用进程，超时再回收并唤醒队列。
-            handle.idleTimer = setTimeout(() => {
-              if (!activeStatuses.has(session.status)) void this.retire(key).then(() => this.drain())
-            }, this.idleMs)
-            handle.idleTimer.unref?.()
-            void this.drain()
-          }
-        }, error => {
-          if (this.workers.get(key) !== handle) return
-          clearTimeout(handle.idleTimer)
-          this.workers.delete(key)
-          this.emit(session, { type: 'exit', message: error.message })
-          void this.drain()
-        })
-      }
+      const handle = this.workers.get(key) || this.createWorker(session)
+      handle.speculative = false
       clearTimeout(handle.idleTimer)
-      await handle.transport.ready
+      await this.initializeWorker(session, handle)
       if (session.runId !== runId || session.status !== 'starting') return
-      if (!handle.initialized) {
-        // 已有历史记录时先恢复上下文，再发送用户的新输入。
-        await handle.transport.command('initialize', { sessionId: session.id, resume: session.persisted })
-        handle.initialized = true
-      }
-      if (session.runId !== runId || session.status !== 'starting') return
-      await handle.transport.command('set_permission_mode', { mode: desiredMode })
+      await handle.transport.command('set_permission_mode', { mode: session.permissionMode })
       if (session.runId !== runId || session.status !== 'starting') return
       this.emit(session, { type: 'status', status: 'running' })
       await handle.transport.command('send', { ...session.pendingSubmission, runId })

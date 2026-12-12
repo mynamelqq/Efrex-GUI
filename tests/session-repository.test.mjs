@@ -5,6 +5,27 @@ import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { SessionRepository } from '../desktop/session-repository.js'
 
+test('restart retains the last selected session despite background activity and draft writes', () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'efrex-selection-'))
+  try {
+    const repository = new SessionRepository(directory)
+    const sessions = [
+      { sessionKey: 'older', id: 'older', title: 'Selected history', status: 'idle' },
+      { sessionKey: 'recent', id: 'recent', title: 'Background task', status: 'running' }
+    ]
+    repository.saveSelection('older', sessions)
+    sessions[1].status = 'idle'
+    sessions[1].date = new Date().toISOString()
+    repository.checkpoint(sessions)
+    repository.saveDraft('recent', { text: 'background draft', attachments: [], revision: 1 })
+    const restored = new SessionRepository(directory)
+    assert.equal(restored.selectedKey, 'older')
+    assert.equal(restored.sessions.find(session => session.sessionKey === restored.selectedKey).title, 'Selected history')
+    restored.saveSelection('home', restored.sessions)
+    assert.equal(new SessionRepository(directory).selectedKey, 'home')
+  } finally { rmSync(directory, { recursive: true, force: true }) }
+})
+
 test('draft restart restores cached inline images and requires new authorization for external paths', () => {
   const directory = mkdtempSync(path.join(tmpdir(), 'efrex-drafts-'))
   try {

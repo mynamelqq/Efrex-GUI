@@ -24,7 +24,10 @@ contextBridge.exposeInMainWorld('fileDialog', {
 contextBridge.exposeInMainWorld('agent', {
   create: payload => ipcRenderer.invoke('agent:create', payload),
   load: payload => ipcRenderer.invoke('agent:load', payload),
+  branch: payload => ipcRenderer.invoke('agent:branch', payload),
+  warmup: payload => ipcRenderer.invoke('agent:warmup', payload),
   snapshot: () => ipcRenderer.invoke('agent:snapshot'),
+  saveSelection: payload => ipcRenderer.invoke('agent:selection', payload),
   saveDraft: payload => ipcRenderer.invoke('agent:draft', payload),
   focusAck: () => ipcRenderer.invoke('agent:focus-ack'),
   onFocus: callback => {

@@ -133,6 +133,7 @@ export const applyAgentEvent = (assistant, payload, now = Date.now()) => {
     if (stream?.type === 'message_delta') mergeUsage(assistant, stream.usage)
   }
   if (event.type === 'assistant') {
+    if (event.uuid) assistant.sourceUuid = event.uuid
     const blocks = Array.isArray(event.message?.content) ? event.message.content : []
     const text = blocks.filter(block => block.type === 'text').map(block => block.text || '').join('')
     if (text) {
@@ -162,6 +163,7 @@ export const restoreConversation = (flat, now = Date.now()) => {
     }
     if (!assistant) { assistant = createAssistant(now); result.push(assistant) }
     if (item.role === 'tool') {
+      if (item.sourceUuid) assistant.sourceUuid = item.sourceUuid
       const tool = addTool(assistant, { id: item.id, name: item.name, input: item.input })
       tool.result = item.result ?? null
       if (item.toolUseResult !== undefined) tool.toolUseResult = item.toolUseResult
@@ -169,6 +171,7 @@ export const restoreConversation = (flat, now = Date.now()) => {
       continue
     }
     if (item.role === 'assistant') {
+      if (item.sourceUuid) assistant.sourceUuid = item.sourceUuid
       if (assistant.currentStep.tools.length && (item.content || item.reasoning)) startStep(assistant, now)
       if (item.reasoning) appendReasoning(assistant, item.reasoning, now)
       if (item.content) appendText(assistant, item.content)

@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { SessionProcessManager } from '../desktop/session-manager.js'
-import { buildSessionProjects } from '../src/session-order.js'
+import { buildSessionProjects, syncProjectOrder } from '../src/session-order.js'
+import { workspaceKey } from '../src/utils/workspace.js'
 
 test('projects and sessions use newest activity after merging disk history with stale live metadata', () => {
   const history = [
@@ -58,4 +59,41 @@ test('history registration uses disk time; actual completion promotes the sessio
   assert.equal(session.date, '2026-12-05T00:00:00Z')
   const projects = buildSessionProjects([{ id: 'b', workspace: 'b', date: '2026-12-04T00:00:00Z' }], manager.snapshot())
   assert.equal(projects[0].workspace, session.workspace)
+})
+
+test('locks project order across branching and submissions while keeping per-project sessions sorted', () => {
+  const initialHistory = [
+    { id: 'a-1', workspace: 'F:\\Alpha', date: '2026-12-05T00:00:00Z' },
+    { id: 'b-1', workspace: 'F:\\Beta', date: '2026-12-02T00:00:00Z' },
+    { id: 'b-2', workspace: 'F:\\Beta', date: '2026-12-04T00:00:00Z' }
+  ]
+  const first = syncProjectOrder(buildSessionProjects(initialHistory, []), [], workspaceKey)
+  assert.deepEqual(first.projects.map(project => project.workspace), ['F:\\Alpha', 'F:\\Beta'])
+  assert.deepEqual(first.order, ['F:\\Alpha', 'F:\\Beta'])
+
+  // Branching or completing a session in Beta promotes that session inside Beta without moving Beta above Alpha.
+  const afterBranch = syncProjectOrder(
+    buildSessionProjects(
+      [...initialHistory, { id: 'b-branch', workspace: 'F:\\Beta', date: '2026-12-09T00:00:00Z' }],
+      []
+    ),
+    ['F:\\Alpha', 'f:/beta/'],
+    workspaceKey
+  )
+  assert.deepEqual(afterBranch.projects.map(project => project.workspace), ['F:\\Alpha', 'F:\\Beta'])
+  assert.deepEqual(afterBranch.projects[1].sessions.map(session => session.id), ['b-branch', 'b-2', 'b-1'])
+  assert.deepEqual(afterBranch.order, ['F:\\Alpha', 'f:/beta/'])
+
+  // Adding a brand-new workspace puts it first while keeping existing projects in their locked order.
+  const afterNewProject = syncProjectOrder(
+    buildSessionProjects(initialHistory, [], 'F:\\Gamma'),
+    afterBranch.order,
+    workspaceKey
+  )
+  assert.deepEqual(afterNewProject.projects.map(project => project.workspace), ['F:\\Gamma', 'F:\\Alpha', 'F:\\Beta'])
+  assert.deepEqual(afterNewProject.order, ['F:\\Gamma', 'F:\\Alpha', 'f:/beta/'])
+
+  // Temporary empty history during startup does not wipe the locked order.
+  const duringReload = syncProjectOrder([], afterNewProject.order, workspaceKey)
+  assert.deepEqual(duringReload.order, afterNewProject.order)
 })

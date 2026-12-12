@@ -124,17 +124,15 @@
                     <div v-if="message.status === 'cancelled' && !message.content" class="assistant-status">
                       已停止
                     </div>
-                    <div v-if="message.status !== 'running' && message.content" class="message-actions">
-                      <button
-                        type="button"
-                        class="message-action-btn"
-                        :data-tooltip="copiedMessage === message ? '已复制' : '复制'"
-                        :aria-label="copiedMessage === message ? '已复制' : '复制'"
-                        @click="copyMessage(message)"
-                      >
-                        <Icon :name="copiedMessage === message ? 'check' : 'copy'" />
-                      </button>
-                    </div>
+                    <MessageActions
+                      v-if="message.status !== 'running' && message.content"
+                      :key="`${selectedKey}-${index}`"
+                      :copied="copiedMessage === message"
+                      :can-branch="!!message.sourceUuid && current.status === 'idle'"
+                      :branching="branchingMessage === message"
+                      @copy="copyMessage(message)"
+                      @branch="branchFromMessage(message)"
+                    />
                   </template>
                   <template v-else>
                     <div v-if="message.images?.length" class="chat-user-images">
@@ -152,6 +150,32 @@
                     </div>
                     <div v-if="message.content" class="chat-text">{{ message.content }}</div>
                   </template>
+                  <div
+                    v-if="current.branchOrigin && current.branchOrigin.messageUuid === message.sourceUuid"
+                    class="branch-origin"
+                    role="note"
+                  >
+                    <span class="branch-origin-pill">
+                      <Icon name="flow" />
+                      <span class="branch-origin-label">分支自</span>
+                      <button
+                        v-if="branchOriginTarget"
+                        type="button"
+                        class="branch-origin-title is-link"
+                        :title="`切换到原会话：${branchOriginTarget.title || current.branchOrigin.title}`"
+                        @click="openBranchOrigin"
+                      >
+                        {{ branchOriginTarget.title || current.branchOrigin.title }}
+                      </button>
+                      <span
+                        v-else
+                        class="branch-origin-title is-missing"
+                        :title="`原会话「${current.branchOrigin.title}」已不存在`"
+                      >
+                        {{ current.branchOrigin.title }}
+                      </span>
+                    </span>
+                  </div>
                 </article>
               </div>
             </div>
@@ -204,7 +228,14 @@
                   </div>
                 </section>
                   <ToolPermissionCard v-if="permission" :permission="permission" @decide="decide" />
+                  <QueuedMessages
+                    :items="current.queuedMessages"
+                    @send-now="store.sendQueuedNow(current, $event)"
+                    @remove="store.removeQueuedMessage(current, $event)"
+                    @edit="editQueuedMessage"
+                  />
                   <ChatComposer
+                    ref="chatComposerRef"
                     :key="selectedKey"
                     :session-target="current"
                     v-model="draft"
@@ -275,6 +306,8 @@ import MarkdownMessage from './components/MarkdownMessage.vue'
 import ChangedFilesSummary from './components/ChangedFilesSummary.vue'
 import AgentRun from './components/AgentRun.vue'
 import ChatComposer from './components/ChatComposer.vue'
+import MessageActions from './components/MessageActions.vue'
+import QueuedMessages from './components/QueuedMessages.vue'
 import ImageLightbox from './components/ImageLightbox.vue'
 import Icon from './components/Icon.vue'
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
@@ -365,9 +398,11 @@ const settingsSnapshot = ref(null)
 const settingsSaving = ref(false)
 const settingsError = ref('')
 const chatMessagesRef = ref(null)
+const chatComposerRef = ref(null)
 const chatFooterRef = ref(null)
 const autoScrollToBottom = ref(true)
 const copiedMessage = ref(null)
+const branchingMessage = ref(null)
 const copiedConversation = ref(false)
 const lightboxImages = ref([])
 const lightboxIndex = ref(0)
@@ -385,6 +420,7 @@ const closeLightbox = () => {
 }
 
 const conversationTitle = computed(() => {
+  if (loadingSessionTitle.value) return loadingSessionTitle.value
   const firstUser = messages.value.find(item => item.role === 'user')
   const titleText = firstUser?.content?.split('\n')[0]?.slice(0, 80)
   if (titleText) return titleText
@@ -417,7 +453,7 @@ const refreshHistory = async () => {
 
 const handleMessagesScroll = () => {
   const element = chatMessagesRef.value
-  if (!element) return
+  if (!element || sessionLoading.value) return
   autoScrollToBottom.value = element.scrollHeight - element.scrollTop - element.clientHeight <= 80
   current.value.scrollTop = element.scrollTop
   current.value.autoScroll = autoScrollToBottom.value
@@ -453,6 +489,40 @@ const copyMessage = async message => {
   } catch {
     copiedMessage.value = null
   }
+}
+
+const branchOriginTarget = computed(() => {
+  const originId = current.value.branchOrigin?.sessionId
+  if (!originId) return null
+  return historySessions.value.find(item => item.id === originId && item.sessionKey)
+    || [...store.entries.values()].find(item => item.id === originId && item.sessionKey && item.persisted !== false)
+    || null
+})
+
+const openBranchOrigin = async () => {
+  const origin = current.value.branchOrigin
+  if (!origin?.sessionId) return
+  await refreshHistory()
+  const target = historySessions.value.find(item => item.id === origin.sessionId && item.sessionKey)
+  if (!target) {
+    error.value = '原会话已不存在或已被删除'
+    return
+  }
+  await resumeSession(target)
+}
+
+const branchFromMessage = async message => {
+  if (!message.sourceUuid || branchingMessage.value) return
+  const source = current.value
+  branchingMessage.value = message
+  try {
+    const branch = await window.agent.branch({ sessionKey: source.sessionKey, assistantUuid: message.sourceUuid })
+    store.install(branch)
+    await store.select(branch)
+    pushNav(branch)
+    await refreshHistory()
+  } catch (cause) { source.error = cause.message }
+  finally { branchingMessage.value = null }
 }
 
 const setPermissionMode = mode => {
@@ -515,6 +585,11 @@ onMounted(async () => {
     }
   })
   const focusSession = async key => {
+    if (key === 'home') {
+      selectedKey.value = 'home'
+      await window.agent.focusAck()
+      return
+    }
     const session = store.entries.get(key)
     if (session) await resumeSession(session)
     await window.agent.focusAck()
@@ -564,7 +639,7 @@ onBeforeUnmount(() => {
 
 const send = async input => {
   let target = current.value
-  if (busy.value || sessionLoading.value || !window.agent) return false
+  if (sessionLoading.value || !window.agent) return false
   if (!input.text?.trim() && !input.attachments?.length && !input.images?.length) return false
   if (!target.workspace) {
     const [workspace] = await window.fileDialog.pickFolder()
@@ -608,6 +683,12 @@ const pickWorkspace = async () => {
 }
 
 const sendFromChat = payload => send(payload)
+const editQueuedMessage = async id => {
+  const target = current.value
+  if (!store.editQueuedMessage(target, id)) return
+  await nextTick()
+  if (current.value === target) chatComposerRef.value?.focus()
+}
 const cancel = () => {
   const target = current.value
   void window.agent.cancel({ sessionKey: target.sessionKey, runId: target.runId }).catch(cause => { target.error = cause.message })

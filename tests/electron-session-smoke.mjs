@@ -28,9 +28,16 @@ writeFileSync(path.join(project, `${id}.jsonl`), [
 const historyDate = new Date('2020-01-01T00:00:00Z')
 utimesSync(path.join(project, `${id}.jsonl`), historyDate, historyDate)
 
+let modelRequests = 0
 const server = createServer(async (request, response) => {
   let body = ''
   for await (const chunk of request) body += chunk
+  if (!body) {
+    response.writeHead(200, { 'Content-Type': 'application/json' })
+    response.end(JSON.stringify({ data: [{ id: 'local-smoke' }] }))
+    return
+  }
+  modelRequests++
   const input = JSON.parse(body)
   const lastUser = input.messages.filter(message => message.role === 'user').at(-1)
   const marker = JSON.stringify(lastUser?.content || '').match(/smoke-\d/)?.[0] || 'smoke'
@@ -63,11 +70,17 @@ async function run() {
     assert.equal(await evaluate(`document.querySelectorAll('.recent-link .session-indicator').length`), 0)
     await evaluate(`document.querySelector('.recent-link').click()`)
     await until(() => evaluate(`!!document.querySelector('.chat-compose textarea')`), 'read-only history')
+    assert.equal(await evaluate(`window.agent.warmup({ sessionKey: ${JSON.stringify(initial.sessions.find(session => session.id === id).sessionKey)} })`), true)
+    assert.equal(modelRequests, 0)
+    const warmed = (await evaluate('window.agent.snapshot()')).sessions.find(session => session.id === id)
+    assert.equal(warmed.status, 'idle')
+    assert.equal(warmed.date, historyDate.toISOString())
     await evaluate(`(() => { const input = document.querySelector('.chat-compose textarea'); input.value = '历史草稿'; input.dispatchEvent(new Event('input', { bubbles: true })) })()`)
     await evaluate(`document.querySelector('.new-task').click()`)
     await until(() => evaluate(`!!document.querySelector('.hero textarea')`), 'new task')
     await evaluate(`[...document.querySelectorAll('.recent-link')].find(link => link.textContent.includes('示例历史')).click()`)
     await until(() => evaluate(`document.querySelector('.chat-compose textarea')?.value === '历史草稿'`), 'draft restored')
+    await until(() => evaluate(`window.agent.snapshot().then(snapshot => Object.values(snapshot.drafts).some(draft => draft.text === '历史草稿'))`), 'draft saved before reload')
 
     const sessions = await evaluate(`(async () => {
       const sessions = []
@@ -78,6 +91,7 @@ async function run() {
       }
       return sessions
     })()`)
+    await until(() => evaluate(`window.agent.snapshot().then(snapshot => snapshot.sessions.filter(session => ['starting', 'running', 'waiting'].includes(session.status)).length === 4)`), 'four tasks after reclaiming the warmup worker')
     const snapshot = await evaluate('window.agent.snapshot()')
     assert.equal(snapshot.sessions.filter(session => ['starting', 'running', 'waiting'].includes(session.status)).length, 4)
     assert.equal(snapshot.sessions.find(session => session.id === sessions[4].id).status, 'queued')
@@ -92,7 +106,7 @@ async function run() {
     })()`)
     assert.equal(spinner.animation, 'session-spin')
     assert.equal(spinner.right, true)
-    writeFileSync(path.join(directory, 'sidebar-running.png'), (await win.webContents.capturePage()).toPNG())
+    await win.webContents.capturePage().then(image => writeFileSync(path.join(directory, 'sidebar-running.png'), image.toPNG())).catch(error => console.warn('Optional screenshot:', error.message))
     await evaluate('windowControls.close()')
     assert.equal(win.isVisible(), false)
     await until(async () => {
@@ -107,6 +121,32 @@ async function run() {
     await evaluate(`[...document.querySelectorAll('.recent-link')].find(link => link.textContent.includes('smoke-0')).click()`)
     await until(() => evaluate(`document.querySelector('.chat-stream')?.textContent.includes('result-smoke-0')`), 'session-specific output')
     assert.equal(await evaluate(`[...document.querySelectorAll('.recent-link')].some(link => link.disabled)`), false)
+    const typeMessage = text => evaluate(`(() => { const input = document.querySelector('.chat-compose textarea'); input.value = ${JSON.stringify(text)}; input.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+    await typeMessage('smoke-6')
+    await evaluate(`document.querySelector('.chat-compose .send-button').click()`)
+    await until(() => evaluate(`!!document.querySelector('.chat-compose .stop-button')`), 'stop button after send')
+    await typeMessage('smoke-7')
+    await until(() => evaluate(`!!document.querySelector('.chat-compose .send-button') && !document.querySelector('.chat-compose .stop-button')`), 'send button while agent runs')
+    await evaluate(`document.querySelector('.chat-compose .send-button').click()`)
+    await until(() => evaluate(`document.querySelectorAll('.queued-message').length === 1 && document.querySelector('.chat-compose textarea').value === ''`), 'queued message preview')
+    await typeMessage('smoke-8')
+    await evaluate(`document.querySelector('.chat-compose .send-button').click()`)
+    await until(() => evaluate(`document.querySelectorAll('.queued-message').length === 2`), 'second queued message')
+    await typeMessage('smoke-9')
+    await evaluate(`document.querySelector('.chat-compose .send-button').click()`)
+    await until(() => evaluate(`document.querySelectorAll('.queued-message').length === 3`), 'message to undo')
+    await typeMessage('覆盖前的草稿')
+    await evaluate(`document.querySelectorAll('.queued-message-edit')[2].click()`)
+    await until(() => evaluate(`document.querySelectorAll('.queued-message').length === 2 && document.querySelector('.chat-compose textarea').value === 'smoke-9' && document.activeElement === document.querySelector('.chat-compose textarea')`), 'edit removes queued message and replaces focused draft')
+    await evaluate(`document.querySelector('.chat-compose .send-button').click()`)
+    await until(() => evaluate(`document.querySelectorAll('.queued-message').length === 3`), 'requeue edited message')
+    await evaluate(`document.querySelectorAll('.queued-message-undo')[2].click()`)
+    await until(() => evaluate(`document.querySelectorAll('.queued-message').length === 2 && !document.querySelector('.queued-messages').textContent.includes('smoke-9')`), 'undo queued message')
+    await win.webContents.capturePage().then(image => writeFileSync(path.join(directory, 'message-queue.png'), image.toPNG())).catch(error => console.warn('Optional screenshot:', error.message))
+    await evaluate(`document.querySelectorAll('.queued-message-send')[1].click()`)
+    await until(() => evaluate(`document.querySelector('.chat-stream')?.textContent.includes('result-smoke-8')`), 'immediate interrupt and send')
+    await until(() => evaluate(`document.querySelector('.chat-stream')?.textContent.includes('result-smoke-7') && !document.querySelector('.queued-messages')`), 'automatic queue continuation')
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll('.chat-message.user .chat-text')].map(item => item.textContent).slice(-3)`), ['smoke-6', 'smoke-8', 'smoke-7'])
     await evaluate(`document.querySelector('.sidebar-show-more')?.click()`)
     await until(() => evaluate(`[...document.querySelectorAll('.recent-link')].some(link => link.textContent.includes('示例历史'))`), 'expanded history')
     assert.equal(await evaluate(`!![...document.querySelectorAll('.recent-link')].find(link => link.textContent.includes('示例历史')).querySelector('.session-indicator')`), false)
@@ -121,12 +161,16 @@ async function run() {
       { id: 'inline', kind: 'image', name: '草稿图片.png', mediaType: 'image/png', base64: '${png}' },
       { id: 'external', kind: 'file', name: 'selected.txt', path: ${JSON.stringify(path.join(workspace, 'selected.txt'))} }
     ] } })`)
-    console.log('PASS Electron IPC: 4 workers, FIFO queue, hidden-window execution, navigation, renderer reload and persistent drafts')
+    console.log('PASS Electron IPC: 4 workers, FIFO queue, message queue, interrupt and send, hidden-window execution, navigation, renderer reload and persistent drafts')
     console.log(`SMOKE_PROFILE=${directory}`)
     if (process.env.EFREX_SMOKE_HOLD) await delay(60000)
     app.quit()
   } catch (error) {
     console.error(error)
+    const win = BrowserWindow.getAllWindows()[0]
+    if (win && !win.webContents.isDestroyed()) {
+      console.error('Failed state:', await win.webContents.executeJavaScript(`JSON.stringify({ error: document.querySelector('.chat-error')?.textContent, queue: document.querySelector('.queued-messages')?.textContent, messages: document.querySelector('.chat-stream')?.textContent })`))
+    }
     process.exitCode = 1
     app.quit()
   }

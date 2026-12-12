@@ -418,7 +418,7 @@ svg {
 .sidebar-body {
   display: flex;
   flex-direction: column;
-  width: 292px;
+  width: 252px;
   min-width: 0;
   min-height: 0;
   padding: 10px 12px 16px;
@@ -580,83 +580,159 @@ svg {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 2px 8px 6px;
+  padding: 2px 8px 4px;
 }
 
 .sidebar-label {
   color: var(--soft);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.02em;
 }
 
-.sidebar-project {
-  margin-bottom: 8px;
+/* 置顶分组：位于项目列表上方，可折叠并保持轻量无边框层次 */
+.sidebar-pinned-group {
+  margin-bottom: 10px;
 }
 
+.sidebar-group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  margin-left: -4px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--soft);
+  transition: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+}
+
+.sidebar-group-toggle:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.sidebar-group-toggle:hover .sidebar-label {
+  color: var(--text);
+}
+
+.sidebar-group-chevron {
+  width: 13px;
+  height: 13px;
+  color: currentColor;
+  stroke-width: 1.8;
+  transition: transform var(--duration-fast) var(--ease);
+}
+
+.sidebar-group-chevron.is-collapsed {
+  transform: rotate(-90deg);
+}
+
+.sidebar-pinned-list {
+  padding: 0;
+}
+
+.sidebar-project {
+  margin-bottom: 4px;
+}
+
+.sidebar-pinned-list .sidebar-project:last-child {
+  margin-bottom: 0;
+}
+
+/* 置顶项目行：无边框微弱灰底，柔和区分于普通项目 */
+.sidebar-project.is-pinned > .project-row {
+  background: rgba(15, 23, 42, 0.028);
+}
+
+.sidebar-project.is-pinned > .project-row:hover,
+.sidebar-project.is-pinned > .project-row.is-menu-open {
+  background: var(--surface-hover);
+}
+
+.sidebar-project.is-pinned > .project-row.is-active {
+  background: #e9eaed;
+}
+
+/* 项目行统一容器：包裹项目标题与右侧快捷操作，共享同一悬停与选中底色 */
 .project-row {
   display: flex;
   align-items: center;
+  gap: 2px;
+  height: 32px;
+  padding-right: 4px;
+  border-radius: 8px;
+  background: transparent;
+  transition: background var(--duration-fast) var(--ease);
+}
+
+.project-row:hover,
+.project-row.is-menu-open {
+  background: var(--surface-hover);
+}
+
+.project-row.is-active {
+  background: #e9eaed;
 }
 
 .project-link {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   flex: 1;
   min-width: 0;
-  height: 34px;
-  padding: 0 9px;
+  height: 100%;
+  padding: 0 4px 0 9px;
   border-radius: 8px;
   background: transparent;
   color: var(--text);
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 500;
   text-align: left;
-  transition: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+  transition: color var(--duration-fast) var(--ease);
 }
 
-.project-new-chat {
+/* 项目行右侧快捷操作区：常态隐藏减少视觉干扰，悬停或展开菜单时显现 */
+.project-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.project-action-btn {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  margin-right: 3px;
-  border-radius: 7px;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
   background: transparent;
   color: var(--muted);
-  opacity: 0.65;
+  opacity: 0;
+  transition: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease), opacity var(--duration-fast) var(--ease);
 }
 
-.project-row:hover .project-new-chat,
-.project-new-chat:focus-visible {
+.project-row:hover .project-action-btn,
+.project-row.is-menu-open .project-action-btn,
+.project-row:focus-within .project-action-btn,
+.project-action-btn:focus-visible {
   opacity: 1;
 }
 
-.project-new-chat:hover {
-  background: var(--surface-hover);
+.project-action-btn:hover,
+.project-action-btn.is-active {
+  background: rgba(15, 23, 42, 0.08);
   color: var(--text);
 }
 
-.project-new-chat .icon {
-  width: 16px;
-  height: 16px;
-}
-
-.project-link:hover,
-.project-link.is-menu-open {
-  background: var(--surface-hover);
-  color: var(--text);
-}
-
-.project-link.is-active {
-  background: #e9eaed;
-  color: var(--text);
+.project-action-btn .icon {
+  width: 14px;
+  height: 14px;
 }
 
 .project-link .icon {
-  width: 17px;
-  height: 17px;
+  width: 16px;
+  height: 16px;
   flex: none;
   color: var(--muted);
   stroke-width: 1.55;
@@ -668,14 +744,6 @@ svg {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.project-link .project-pin-icon {
-  width: 14px;
-  height: 14px;
-  margin-left: auto;
-  color: var(--soft);
-  stroke-width: 1.6;
 }
 
 /* 项目悬停信息浮卡 */
@@ -847,14 +915,12 @@ svg {
   transform: translateY(3px) scale(0.985);
 }
 
-/* 项目下属任务列表：细引导线增强层级感 */
+/* 项目下属任务列表：无竖线轻量缩进，与项目标题文本自然对齐 */
 .sidebar-sessions {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin-left: 16px;
-  padding: 3px 0 4px 11px;
-  border-left: 1px solid rgba(15, 23, 42, 0.06);
+  gap: 1px;
+  padding: 2px 0;
 }
 
 .recent-link {
@@ -862,12 +928,12 @@ svg {
   align-items: center;
   gap: 6px;
   width: 100%;
-  height: 34px;
-  padding: 0 10px;
+  height: 30px;
+  padding: 0 10px 0 32px;
   border-radius: 8px;
   background: transparent;
-  color: #4b5563;
-  font-size: 13.8px;
+  color: var(--text-secondary);
+  font-size: 13.5px;
   font-weight: 400;
   text-align: left;
   transition: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
@@ -900,12 +966,12 @@ svg {
 
 .sidebar-show-more {
   width: 100%;
-  height: 30px;
-  padding: 0 10px;
+  height: 28px;
+  padding: 0 10px 0 32px;
   border-radius: 8px;
   background: transparent;
   color: var(--soft);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 400;
   text-align: left;
   transition: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
@@ -920,6 +986,11 @@ svg {
   padding: 6px 9px;
   color: var(--soft);
   font-size: 13px;
+}
+
+.sidebar-sessions .sidebar-empty {
+  padding: 4px 10px 4px 32px;
+  font-size: 12.5px;
 }
 
 /* Main white canvas sheet */
@@ -2795,13 +2866,14 @@ svg {
 }
 
 .step-tool-details {
+  position: relative;
   max-height: 340px;
   margin: 0;
-  padding: 11px 12px 9px;
+  padding: 10px 12px;
   overflow: auto;
-  border: 1px solid var(--line-strong);
+  border: 1px solid rgba(15, 23, 42, 0.07);
   border-radius: 12px;
-  background: #f7f7f8;
+  background: #f3f4f6;
   user-select: text;
 }
 
@@ -2927,6 +2999,91 @@ svg {
   font-size: 12px;
 }
 
+/* 分支起点分割提示 */
+.branch-origin {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: min(100%, 710px);
+  margin: 20px auto 4px;
+}
+
+.branch-origin::before {
+  content: '';
+  flex: 1;
+  min-width: 20px;
+  height: 1px;
+  background: var(--line-strong);
+}
+
+.branch-origin::after {
+  content: '';
+  flex: 1;
+  min-width: 20px;
+  height: 1px;
+  background: var(--line-strong);
+}
+
+.branch-origin-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  color: var(--soft);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.branch-origin-pill svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.branch-origin-label {
+  flex-shrink: 0;
+}
+
+.branch-origin-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.branch-origin-title.is-link {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(59, 130, 246, 0.08);
+  color: var(--link);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease), transform var(--duration-fast) var(--ease);
+}
+
+.branch-origin-title.is-link:hover {
+  background: rgba(59, 130, 246, 0.14);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.branch-origin-title.is-link:active {
+  transform: scale(0.99);
+}
+
+.branch-origin-title.is-missing {
+  color: var(--soft);
+  font-weight: 400;
+  opacity: 0.8;
+}
+
 .message-action-btn {
   position: relative;
   display: grid;
@@ -2980,6 +3137,69 @@ svg {
 .message-action-btn[data-tooltip]:focus-visible::after {
   opacity: 1;
   transform: translate(-50%, 0) scale(1);
+}
+
+.message-more-menu {
+  position: fixed;
+  z-index: 100;
+  min-width: 184px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.1), 0 2px 6px rgba(15, 23, 42, 0.04);
+  transform-origin: top left;
+}
+
+/* 更多操作菜单淡入淡出过渡 */
+.message-more-menu-enter-active,
+.message-more-menu-leave-active {
+  transition: opacity var(--duration-fast) var(--ease), transform var(--duration-fast) var(--ease);
+}
+
+.message-more-menu-enter-from,
+.message-more-menu-leave-to {
+  opacity: 0;
+  transform: translateY(4px) scale(0.97);
+}
+
+.message-more-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 9px;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: left;
+  transition: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease), transform var(--duration-fast) var(--ease), opacity var(--duration-fast) var(--ease);
+}
+
+.message-more-item:hover:not(:disabled) {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+.message-more-item:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.message-more-item:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+
+.message-more-item .icon {
+  width: 15px;
+  height: 15px;
+  transition: transform var(--duration-fast) var(--ease);
+}
+
+.message-more-item:hover:not(:disabled) .icon {
+  transform: translateX(1px);
 }
 
 /* Question & permission cards */
@@ -3418,7 +3638,7 @@ svg {
 /* Responsive adjustments */
 @media (max-width: 760px) {
   .sidebar-body {
-    width: 220px;
+    width: 205px;
   }
 
   .hero {

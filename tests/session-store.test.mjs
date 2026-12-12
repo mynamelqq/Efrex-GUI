@@ -3,6 +3,152 @@ import assert from 'node:assert/strict'
 import { effectScope } from 'vue'
 import { useSessionStore } from '../src/composables/useSessionStore.js'
 import { createSessionState } from '../src/session-state.js'
+import { nextTick } from 'vue'
+
+test('selection persistence follows navigation and ignores background events', async () => {
+  const scope = effectScope()
+  const selected = []
+  const store = scope.run(() => useSessionStore({
+    snapshot: async () => ({ sessions: ['a', 'b'].map(id => ({ ...createSessionState({ sessionKey: id, id, workspace: 'project' }), loaded: true })), drafts: {}, focus: 'a' }),
+    saveDraft: async () => {},
+    saveSelection: async payload => selected.push(payload.sessionKey)
+  }))
+  try {
+    assert.equal(await store.initialize(), 'a')
+    assert.deepEqual(selected, [])
+    await store.select({ sessionKey: 'a' })
+    await store.select({ sessionKey: 'b' })
+    store.onEvent({ sessionKey: 'a', seq: 1, event: { type: 'done' } })
+    assert.deepEqual(selected, ['a', 'b'])
+    store.selectedKey.value = 'home'
+    assert.deepEqual(selected, ['a', 'b', 'home'])
+  } finally { await store.flushDrafts(); scope.stop() }
+})
+
+test('warmup follows the selected session, merges quick navigation and stops with the store', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const scope = effectScope()
+  const calls = []
+  const store = scope.run(() => useSessionStore({
+    snapshot: async () => ({ sessions: ['a', 'b'].map(id => createSessionState({ sessionKey: id, id, workspace: 'project' })), drafts: {} }),
+    saveDraft: async () => {},
+    warmup: async payload => { calls.push(payload.sessionKey); return true }
+  }))
+  try {
+    await store.initialize()
+    for (const session of store.entries.values()) session.loaded = true
+    await store.select({ sessionKey: 'a' })
+    await store.select({ sessionKey: 'b' })
+    await nextTick()
+    t.mock.timers.tick(200)
+    assert.deepEqual(calls, ['b'])
+    store.entries.get('a').draft = 'background edit'
+    await nextTick()
+    t.mock.timers.tick(200)
+    assert.deepEqual(calls, ['b'])
+    store.current.value.draft = 'first input'
+    await nextTick()
+    store.current.value.status = 'running'
+    t.mock.timers.tick(200)
+    assert.deepEqual(calls, ['b'])
+    await store.select({ sessionKey: 'a' })
+    await nextTick()
+    scope.stop()
+    t.mock.timers.tick(200)
+    assert.deepEqual(calls, ['b'])
+  } finally { await store.flushDrafts(); scope.stop() }
+})
+
+test('message queue preserves attachment snapshots, drains in order in background and keeps new draft', async () => {
+  const scope = effectScope()
+  const calls = []
+  let store
+  let seq = 0
+  const event = (type, extra = {}) => store.onEvent({ sessionKey: 'a', runId: 'run-' + calls.length, seq: ++seq, event: { type, ...extra } })
+  store = scope.run(() => useSessionStore({
+    snapshot: async () => ({ sessions: [createSessionState({ sessionKey: 'a', id: 'a', workspace: 'project' })], drafts: {} }),
+    saveDraft: async () => {},
+    send: async payload => { structuredClone(payload); calls.push(payload); event('submitted', { text: payload.text }) }
+  }))
+  try {
+    await store.initialize()
+    const target = store.entries.get('a')
+    target.draft = 'first'
+    await store.send(target, { text: 'first' })
+    target.draft = 'second'
+    target.attachments = [{ id: 'image', kind: 'image', base64: 'snapshot' }]
+    await store.send(target, { text: 'second', images: [{ base64: 'snapshot' }] })
+    assert.equal(target.draft, '')
+    assert.equal(target.attachments.length, 0)
+    target.draft = 'third'
+    await store.send(target, { text: 'third' })
+    target.draft = 'second'
+    event('done')
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(calls.map(call => call.text), ['first', 'second'])
+    assert.equal(calls[1].rawDraft.attachments[0].base64, 'snapshot')
+    assert.equal(target.draft, 'second')
+    event('done')
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(calls.map(call => call.text), ['first', 'second', 'third'])
+    assert.equal(target.queuedMessages.length, 0)
+  } finally { await store.flushDrafts(); scope.stop() }
+})
+
+test('send now prioritizes chosen entry and waits for cancellation event before sending', async () => {
+  const scope = effectScope()
+  const calls = []
+  const cancellations = []
+  let store
+  let seq = 0
+  const event = (type, extra = {}) => store.onEvent({ sessionKey: 'a', runId: 'run-' + calls.length, seq: ++seq, event: { type, ...extra } })
+  store = scope.run(() => useSessionStore({
+    snapshot: async () => ({ sessions: [createSessionState({ sessionKey: 'a', id: 'a', workspace: 'project' })], drafts: {} }),
+    saveDraft: async () => {},
+    send: async payload => { calls.push(payload); event('submitted', { text: payload.text }) },
+    cancel: async payload => { cancellations.push(payload) }
+  }))
+  try {
+    await store.initialize()
+    const target = store.entries.get('a')
+    await store.send(target, { text: 'first' })
+    await store.send(target, { text: 'second' })
+    await store.send(target, { text: 'urgent' })
+    await store.sendQueuedNow(target, target.queuedMessages[1].id)
+    assert.equal(cancellations.length, 1)
+    assert.equal(calls.length, 1)
+    event('cancelled')
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(calls.map(call => call.text), ['first', 'urgent'])
+    event('done')
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(calls.map(call => call.text), ['first', 'urgent', 'second'])
+  } finally { await store.flushDrafts(); scope.stop() }
+})
+
+test('failed queued send stays available without retrying in a loop', async () => {
+  const scope = effectScope()
+  let attempts = 0
+  const store = scope.run(() => useSessionStore({
+    snapshot: async () => ({ sessions: [createSessionState({ sessionKey: 'a', id: 'a', workspace: 'project' })], drafts: {} }),
+    saveDraft: async () => {},
+    send: async () => { attempts++; throw new Error('offline') }
+  }))
+  try {
+    await store.initialize()
+    const target = store.entries.get('a')
+    store.onEvent({ sessionKey: 'a', runId: 'r', seq: 1, event: { type: 'submitted', text: 'first' } })
+    await store.send(target, { text: 'second' })
+    store.onEvent({ sessionKey: 'a', runId: 'r', seq: 2, event: { type: 'done' } })
+    await new Promise(resolve => setImmediate(resolve))
+    await nextTick()
+    assert.equal(attempts, 1)
+    assert.equal(target.queuedMessages.length, 1)
+    assert.equal(target.error, 'offline')
+    await store.sendQueuedNow(target, target.queuedMessages[0].id)
+    assert.equal(attempts, 2)
+  } finally { await store.flushDrafts(); scope.stop() }
+})
 
 test('history refresh and loading do not mark untouched sessions unread after another task completes', async () => {
   const scope = effectScope()

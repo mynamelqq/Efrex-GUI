@@ -9,6 +9,7 @@ import {
   MAX_DESKTOP_IMAGE_FILE_BYTES,
   MAX_DESKTOP_PASTED_IMAGES,
   inspectDesktopAttachmentPath,
+  createDesktopBranch,
   loadDesktopHistory,
   loadDesktopSession,
   readDesktopConnection,
@@ -256,9 +257,28 @@ ipcMain.handle('agent:load', async (event, payload) => {
   const session = targetSession(event, payload)
   return manager.load(session.sessionKey)
 })
+ipcMain.handle('agent:branch', async (event, payload) => {
+  if (quitting) throw new Error('应用正在退出')
+  const source = targetSession(event, payload)
+  if (['queued', 'starting', 'running', 'waiting'].includes(source.status)) throw new Error('请等待当前任务完成')
+  if (!source.persisted || typeof payload?.assistantUuid !== 'string') throw new Error('该消息无法创建分支')
+  const metadata = await createDesktopBranch(source.workspace, source.id, payload.assistantUuid)
+  const session = manager.registerHistory(metadata)
+  historySessions.get(event.sender.id)?.set(session.sessionKey, session.workspace)
+  repository.checkpoint([...manager.sessions.values()])
+  return structuredClone(session)
+})
+ipcMain.handle('agent:warmup', (event, payload) => {
+  const session = targetSession(event, payload)
+  return manager.warmup(session.sessionKey)
+})
 ipcMain.handle('agent:snapshot', () => (
-  { sessions: manager.snapshot(), focus: pendingFocus, drafts: repository.snapshotDrafts() }
+  { sessions: manager.snapshot(), focus: pendingFocus || (repository.selectedKey === 'home' || manager.sessions.has(repository.selectedKey) ? repository.selectedKey : null), drafts: repository.snapshotDrafts() }
 ))
+ipcMain.handle('agent:selection', (event, payload) => {
+  if (payload?.sessionKey !== 'home') targetSession(event, payload)
+  repository.saveSelection(payload.sessionKey, [...manager.sessions.values()])
+})
 ipcMain.handle('agent:focus-ack', () => { pendingFocus = null })
 ipcMain.handle('agent:drafts-flushed', event => { draftFlushWaiters.get(event.sender.id)?.() })
 ipcMain.handle('agent:draft', (event, payload) => {

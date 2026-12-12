@@ -61,12 +61,12 @@ const rows = computed(() => {
 </script>
 
 <style scoped>
-/* 代码高亮容器：浅色极简卡片质感 */
+/* 代码高亮容器：与 step-tool-details 保持统一柔和灰底，无多余外框 */
 .code-viewer {
   overflow: hidden;
-  border: 1px solid rgba(15, 23, 42, 0.06);
-  border-radius: 8px;
-  background: #ffffff;
+  border: 0;
+  border-radius: 0;
+  background: #f3f4f6;
 }
 
 .code-viewer.is-dim {
@@ -151,8 +151,8 @@ const rows = computed(() => {
   display: block;
   width: 100%;
   padding: 6px 12px;
-  border-top: 1px solid rgba(15, 23, 42, 0.06);
-  background: #fafafb;
+  border-top: 1px solid rgba(15, 23, 42, 0.05);
+  background: transparent;
   color: var(--muted);
   font-size: 12px;
   text-align: left;
@@ -160,7 +160,7 @@ const rows = computed(() => {
 }
 
 .code-viewer-toggle:hover {
-  background: #f2f3f5;
+  background: rgba(15, 23, 42, 0.04);
   color: var(--text);
 }
 </style>

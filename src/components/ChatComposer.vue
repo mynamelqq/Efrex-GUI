@@ -44,12 +44,13 @@
         >
           {{ model }}
         </button>
-        <button v-if="busy" class="stop-button" type="button" @click="$emit('cancel')">停止</button>
+        <button v-if="busy && !hasInput" class="stop-button" type="button" @click="$emit('cancel')">停止</button>
         <button
           v-else
           class="send-button"
           type="button"
-          aria-label="运行"
+          :aria-label="busy ? '加入队列' : '运行'"
+          :title="busy ? '加入队列' : '运行'"
           :disabled="sessionLoading || (!draft.trim() && !attachments.length)"
           @click="submit"
         >
@@ -89,7 +90,9 @@ const emit = defineEmits([
 ])
 
 const textareaRef = ref(null)
-const disabled = computed(() => props.busy || props.sessionLoading)
+defineExpose({ focus: () => textareaRef.value?.focus() })
+const disabled = computed(() => props.sessionLoading)
+const hasInput = computed(() => !!props.modelValue.trim() || props.attachments.length > 0)
 
 const draft = computed({
   get: () => props.modelValue,

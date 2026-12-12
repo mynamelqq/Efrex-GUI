@@ -25,29 +25,16 @@
       <div class="accordion-inner">
         <div class="step-tool-details-wrap">
           <div class="step-tool-details" :class="{ 'is-rich-card': isRichCard }">
-            <div class="step-tool-detail-header">
-              <div class="step-tool-detail-title">
-                <Icon :name="toolIcon" class="detail-title-icon" />
-                <span>{{ detailTitle }}</span>
-                <span v-if="tool.status === 'running'" class="detail-status-pill is-running">执行中</span>
-                <span v-else-if="tool.status === 'error'" class="detail-status-pill is-error">失败</span>
-                <span v-else-if="tool.status === 'cancelled'" class="detail-status-pill">已停止</span>
-              </div>
-              <div class="step-tool-detail-actions">
-                <span v-if="isReplaceAll" class="tool-meta-chip">全部替换</span>
-                <span v-if="readRangeLabel" class="tool-meta-chip">{{ readRangeLabel }}</span>
-                <button
-                  v-if="canCopy"
-                  type="button"
-                  class="step-tool-copy"
-                  :aria-label="copied ? '已复制' : '复制内容'"
-                  :title="copied ? '已复制' : '复制内容'"
-                  @click="copyResult"
-                >
-                  <Icon :name="copied ? 'check' : 'copy'" />
-                </button>
-              </div>
-            </div>
+            <button
+              v-if="canCopy"
+              type="button"
+              class="step-tool-copy tool-floating-copy"
+              :aria-label="copied ? '已复制' : '复制内容'"
+              :title="copied ? '已复制' : '复制内容'"
+              @click="copyResult"
+            >
+              <Icon :name="copied ? 'check' : 'copy'" />
+            </button>
 
             <template v-if="kind === 'question'">
               <div v-for="item in parsedInput.questions || []" :key="item.question" class="tool-question">
@@ -70,11 +57,6 @@
                   <span v-if="diffStats.additions" class="is-added">+{{ diffStats.additions }}</span>
                   <span v-if="diffStats.removals" class="is-removed">-{{ diffStats.removals }}</span>
                 </span>
-              </div>
-
-              <div v-if="command" class="tool-command-box">
-                <span class="tool-command-sigil">{{ kind === 'shell' ? '$' : '⌕' }}</span>
-                <code class="tool-command-code">{{ command }}</code>
               </div>
 
               <div v-if="searchChips.length" class="tool-chips">
@@ -100,14 +82,24 @@
                 :dim="tool.status === 'running'"
               />
 
-              <pre v-else-if="!command && !filePath && tool.input !== undefined" class="tool-code-box is-input">{{ formattedInput }}</pre>
+              <div
+                v-if="command || showInlineInput || showOutputBlock"
+                class="tool-code-box"
+              >
+                <div v-if="command" class="tool-command-line">
+                  <span class="tool-command-sigil">{{ kind === 'shell' ? '$' : '⌕' }}</span>
+                  <code class="tool-command-code">{{ command }}</code>
+                </div>
+                <pre v-else-if="showInlineInput" class="tool-code-part is-input">{{ formattedInput }}</pre>
+                <div v-if="(command || showInlineInput) && showOutputBlock" class="tool-code-divider"></div>
+                <pre
+                  v-if="showOutputBlock"
+                  class="tool-code-part"
+                  :class="{ waiting: tool.result == null }"
+                >{{ outputText }}</pre>
+              </div>
 
               <div v-if="showErrorBox" class="tool-error-box">{{ visibleResult }}</div>
-              <pre
-                v-else-if="showOutputBlock"
-                class="tool-code-box"
-                :class="{ waiting: tool.result == null }"
-              >{{ tool.result == null ? (tool.status === 'running' ? '等待结果…' : '已停止') : visibleResult }}</pre>
             </template>
           </div>
         </div>
@@ -295,11 +287,26 @@ const isRichCard = computed(() => isDiffTool.value || showReadCode.value)
 
 const showErrorBox = computed(() => props.tool.status === 'error' && Boolean(visibleResult.value))
 
+const showInlineInput = computed(() => (
+  !isDiffTool.value
+  && !showReadCode.value
+  && !command.value
+  && !filePath.value
+  && props.tool.input !== undefined
+  && Boolean(formattedInput.value)
+))
+
 const showOutputBlock = computed(() => {
   if (showErrorBox.value || showReadCode.value) return false
   if (isDiffTool.value) return props.tool.result == null
   return true
 })
+
+const outputText = computed(() => (
+  props.tool.result == null
+    ? (props.tool.status === 'running' ? '等待结果…' : '已停止')
+    : visibleResult.value
+))
 
 const canCopy = computed(() => (
   props.tool.result != null
@@ -537,12 +544,31 @@ const copyResult = async () => {
   color: #2e8b57;
 }
 
+/* 右上角悬浮复制按钮：常态隐藏，悬停卡片时轻柔显现 */
+.tool-floating-copy {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  background: rgba(243, 244, 246, 0.9);
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease), background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+}
+
+.step-tool-details:hover .tool-floating-copy,
+.tool-floating-copy:focus-visible {
+  opacity: 1;
+}
+
+.tool-floating-copy:hover {
+  background: rgba(15, 23, 42, 0.08);
+}
+
 .tool-answer {
-  margin: 10px 0 2px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: #ffffff;
-  border: 1px solid rgba(15, 23, 42, 0.06);
+  margin: 8px 0 0;
+  padding: 8px 0 0;
+  border-top: 1px solid rgba(15, 23, 42, 0.05);
+  background: transparent;
   color: var(--text-secondary);
   font-size: 12.5px;
   line-height: 1.65;
@@ -554,7 +580,8 @@ const copyResult = async () => {
   display: flex;
   align-items: center;
   gap: 7px;
-  margin: 8px 0;
+  margin: 0 0 6px;
+  padding-right: 26px;
   color: #6b7280;
   font-size: 12px;
   overflow-wrap: anywhere;
@@ -573,17 +600,11 @@ const copyResult = async () => {
   font-family: var(--font-mono);
 }
 
-/* 命令行与搜索语句卡片 */
-.tool-command-box {
+/* 命令行与搜索语句（内嵌于统一输出框顶部） */
+.tool-command-line {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  margin: 8px 0 6px;
-  padding: 8px 11px;
-  overflow-x: auto;
-  border: 1px solid rgba(15, 23, 42, 0.06);
-  border-radius: 8px;
-  background: #ffffff;
   color: var(--text);
   font-family: var(--font-mono);
   font-size: 12.5px;
@@ -630,30 +651,40 @@ const copyResult = async () => {
   margin: 2px 0;
 }
 
-/* 通用代码/输出白底滚动框 */
+/* 通用代码/输出区：与 step-tool-details 底色统一，去除嵌套外框 */
 .tool-code-box {
-  max-height: 260px;
-  margin: 6px 0 2px;
-  padding: 9px 11px;
+  max-height: 280px;
+  margin: 0;
+  padding: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  border: 1px solid rgba(15, 23, 42, 0.06);
-  border-radius: 8px;
-  background: #ffffff;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--text-secondary);
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.6;
+}
+
+.tool-code-part {
+  margin: 0;
+  font: inherit;
   white-space: pre;
 }
 
-.tool-code-box.is-input {
-  max-height: 140px;
+.tool-code-part.is-input {
   color: var(--muted);
 }
 
-.tool-code-box.waiting {
+.tool-code-part.waiting {
   color: var(--soft);
+}
+
+.tool-code-divider {
+  height: 1px;
+  margin: 7px 0;
+  background: rgba(15, 23, 42, 0.045);
 }
 
 .tool-code-box::-webkit-scrollbar,

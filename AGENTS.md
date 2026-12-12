@@ -47,5 +47,5 @@ No test framework or coverage threshold is configured. For changes, run `npm run
 适当可以添加一些通俗易懂的注释
 遵循极简主义设计原则，严格控制界面文字数量。仅保留实现功能、交互操作和必要信息展示所需的文字。
 图标采用了典型的 “现代极简圆角线性（Rounded Minimalist Outline）” 风格
-这个项目由终端react-ink项目迁移而来F:/ChatUI-Cli,可以参考对应的组件已经复制到../agent/src/components,但是区别于终端组件，GUI组件要有更好的图形质感，如果依据原项目有需要改动，尽量从本地/agent/src原项目的镜像目录改动替换原来的tsx,避免职责不清,agent runtime在/agent
+这个项目由终端react-ink项目迁移而来F:/ChatUI-Cli,可以参考对应的组件已经复制到../agent/src/components,但是区别于终端组件，桌面端组件要有更好的图形质感，如果依据原项目有需要改动，尽量从本地/agent/src原项目的镜像目录改动替换原来的tsx,避免职责不清,agent runtime在/agent
 原项目的架构也要学习下，不把所有职责分到一个文件

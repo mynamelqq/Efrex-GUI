@@ -44,10 +44,10 @@ export function projectDesktopMessages(records: any[]) {
     }
     const content = textOf(message)
     const reasoning = blocks.filter(block => block.type === 'thinking').map(block => block.thinking || '').join('')
-    if (content || reasoning) displayMessages.push({ role: 'assistant', content, reasoning, usage: message.message?.usage })
+    if (content || reasoning) displayMessages.push({ role: 'assistant', content, reasoning, usage: message.message?.usage, sourceUuid: message.uuid })
     for (const block of blocks) {
       if (block.type !== 'tool_use') continue//工具使用
-      const tool = { role: 'tool', id: block.id, name: block.name, input: block.input, result: '', status: 'running', expanded: false }
+      const tool = { role: 'tool', id: block.id, name: block.name, input: block.input, result: '', status: 'running', expanded: false, sourceUuid: message.uuid }
       displayMessages.push(tool)
       toolsById.set(block.id, tool)
     }
