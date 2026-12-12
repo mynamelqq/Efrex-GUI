@@ -39,6 +39,7 @@ import {
 import { clearOpenAIClientCache } from '../src/services/api/openai/client.js'
 import { resetSettings as resetAuxiliaryClientSettings } from '../src/openai.js'
 import { refreshTasksV2, subscribeTasksV2 } from '../src/hooks/useTaskV2.js'
+import { provisionContentReplacementState } from '../src/utils/toolResultStorage.js'
 
 let desktopRunId: string | null = null
 // 每行都是一条独立事件；主进程用 runId 丢弃旧任务迟到的消息。 JSON行协议 事件+RunId写入到stdout，主进程在stdout读取解析
@@ -73,6 +74,7 @@ await settingsChangeDetector.initialize()//配置文件改动检测器初始化
 
 let state = getDefaultAppState()
 let messages: Message[] = []
+let contentReplacementState = provisionContentReplacementState()
 let transcriptParent: Message['uuid'] | null = null
 let controller: AbortController | null = null
 let restoring = false
@@ -250,6 +252,7 @@ async function send(text: string, attachments: string[] = [], pastedImages: Desk
       },
       abortController: controller,
       readFileState: fileState,
+      contentReplacementState,
       messages,
       getAppState: () => state,
       setAppState: (update: typeof state | ((previous: typeof state) => typeof state)) => {
@@ -355,6 +358,7 @@ async function resume(sessionId?: string) {
     const restored = await processResumedConversation(result, { transcriptPath: result.fullPath }, { currentCwd: workspace, initialState: state })
     state = restored.initialState
     messages = restored.messages
+    contentReplacementState = provisionContentReplacementState(messages, restored.contentReplacements)
     // 记录 transcript 链尾，后续消息接续写入同一会话。
     transcriptParent = messages.findLast(message => message.type === 'user' || message.type === 'assistant')?.uuid ?? null
   } finally {

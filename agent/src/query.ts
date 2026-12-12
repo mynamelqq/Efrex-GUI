@@ -40,6 +40,8 @@ import { applyToolResultBudget } from './utils/toolResultStorage.js'
 import { buildPostCompactMessages } from './services/compact/compact.js'
 import { microcompactMessages } from './services/compact/mircoCompact.js'
 import { count } from './utils/array.js'
+import { recordContentReplacement } from './utils/sessionStorage.js'
+import { logError } from './utils/log.js'
 const reactiveCompact = (require('./services/compact/reactiveCompact.js') as typeof import('./services/compact/reactiveCompact.js'))
 export type QueryParams = {
   messages: Message[]
@@ -180,7 +182,9 @@ async function* queryLoop(
     messagesForQuery = await applyToolResultBudget(
       messagesForQuery,
       toolUseContext.contentReplacementState,
-      undefined,
+      records => {
+        void recordContentReplacement(records, toolUseContext.agentId).catch(logError)
+      },
       new Set(
         toolUseContext.options.tools
           .filter(t => !Number.isFinite(t.maxResultSizeChars))

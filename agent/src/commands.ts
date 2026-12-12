@@ -1,12 +1,8 @@
-import fs from 'node:fs/promises';
-import { homedir } from 'node:os';
-import path from 'node:path';
-import model from './commands/model/index.js'
-import effort from './commands/effort/index.js'
+import model from './commands/model/index.js';
+import effort from './commands/effort/index.js';
 import { memoize } from 'lodash';
 import { Command } from './types/command.js';
 import { isCommandEnabled } from './types/command.js';
-import { CommandResult } from './types/command.js';
 import { getCommandName } from './types/command.js';
 import resume from './commands/resume/index.js';
 import clear from './commands/clear/index.js';
@@ -17,6 +13,7 @@ import exit from './commands/exit/index.js';
 import status from './commands/status/index.js';
 import theme from './commands/theme/index.js';
 import mcp from './commands/mcp/index.js';
+import branch from './commands/branch/index.js';
 import compact from './commands/compact/index.js';
 import { ContentBlockParam } from './package/message.js';
 import { EffortValue } from './utils/effort.js';
@@ -32,6 +29,7 @@ export const COMMANDS = memoize((): Command[] => [
   theme,
   clear,
   resume,
+  branch,
   exit,status,
   mcp,compact,
 
