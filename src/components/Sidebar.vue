@@ -1,76 +1,40 @@
 <template>
-  <aside class="sidebar" :class="{ 'is-collapsed': !open }">
-    <div class="sidebar-rail">
-      <button
-        type="button"
-        class="rail-button rail-home"
-        aria-label="工作区首页"
-        title="工作区首页"
-
-        @click="$emit('new-chat')"
-      >
-        <Icon name="home" />
-        <span v-if="busy" class="rail-status-dot"></span>
-      </button>
-      <button
-        type="button"
-        class="rail-button"
-        aria-label="打开项目目录"
-        title="打开项目目录"
-
-        @click="$emit('select-workspace')"
-      >
-        <Icon name="folder" />
-      </button>
-      <div class="rail-spacer"></div>
-      <button
-        type="button"
-        class="rail-button"
-        aria-label="模型连接"
-        title="模型连接"
-
-        @click="$emit('open-settings')"
-      >
-        <Icon name="settings" />
-      </button>
-      <div class="rail-avatar" title="Efrex">E</div>
-    </div>
-
-    <div v-if="open" class="sidebar-body">
-      <div class="sidebar-heading">
-        <div class="sidebar-brand">
-          <span class="sidebar-title">Efrex</span>
-          <span class="sidebar-title-mark"><Icon name="chevron-down" /></span>
-        </div>
-        <div class="sidebar-heading-actions">
-          <button
-            type="button"
-            class="sidebar-icon-btn"
-            :class="{ 'is-active': searchOpen }"
-            aria-label="搜索任务"
-            title="搜索任务"
-            @click="toggleSearch"
-          >
-            <Icon name="search" />
+  <aside v-show="open" class="sidebar" aria-label="任务导航">
+    <div class="sidebar-body">
+      <div class="sidebar-actions">
+        <button type="button" class="sidebar-action new-task" @click="$emit('new-chat')">
+          <Icon name="new-task" />
+          <span>新任务</span>
+        </button>
+        <button
+          v-if="!searchOpen"
+          ref="searchButtonRef"
+          type="button"
+          class="sidebar-action"
+          @click="toggleSearch"
+        >
+          <Icon name="search" />
+          <span>搜索任务</span>
+        </button>
+        <div v-else class="sidebar-search">
+          <Icon name="search" />
+          <input
+            ref="searchInputRef"
+            v-model.trim="searchQuery"
+            type="text"
+            placeholder="筛选项目或任务"
+            aria-label="筛选项目或任务"
+            @keydown.esc.stop="toggleSearch"
+          />
+          <button type="button" aria-label="关闭搜索" title="关闭搜索" @click="toggleSearch">
+            <Icon name="close" />
           </button>
         </div>
+        <button type="button" class="sidebar-action" title="打开项目目录" @click="$emit('select-workspace')">
+          <Icon name="folder-plus" />
+          <span>打开项目</span>
+        </button>
       </div>
-
-      <div v-if="searchOpen" class="sidebar-search">
-        <input
-          ref="searchInputRef"
-          v-model.trim="searchQuery"
-          type="text"
-          placeholder="筛选项目或任务…"
-          aria-label="筛选项目或任务"
-          @keydown.escape="toggleSearch"
-        />
-      </div>
-
-      <button type="button" class="new-task"  @click="$emit('new-chat')">
-        <Icon name="new-task" />
-        <span>新任务</span>
-      </button>
 
       <div class="sidebar-section" @scroll="handleSidebarScroll">
         <div v-if="pinnedProjects.length" class="sidebar-pinned-group">
@@ -175,6 +139,18 @@
           </div>
         </div>
       </div>
+
+      <button
+        type="button"
+        class="sidebar-profile"
+        aria-label="模型连接"
+        title="模型连接"
+        @click="$emit('open-settings')"
+      >
+        <span class="sidebar-avatar" aria-hidden="true">E</span>
+        <span>Efrex</span>
+        <Icon name="settings" />
+      </button>
     </div>
 
     <ProjectHoverCard
@@ -213,7 +189,6 @@ const props = defineProps({
   activeSessionId: { type: String, default: null },
   activeNewSession: Boolean,
   activeTitle: { type: String, default: '' },
-  busy: Boolean,
   workspace: { type: String, default: '' },
   open: { type: Boolean, default: true }
 })
@@ -245,6 +220,7 @@ const pinned = ref(readPinnedWorkspaces())
 const projectOrder = ref(readStoredWorkspaces(PROJECT_ORDER_STORAGE_KEY))
 const pinnedCollapsed = ref(false)
 const projectsCollapsed = ref(false)
+const searchButtonRef = ref(null)
 const searchOpen = ref(false)
 const searchQuery = ref('')
 const searchInputRef = ref(null)
@@ -392,6 +368,7 @@ const toggleSearch = () => {
   searchOpen.value = !searchOpen.value
   if (!searchOpen.value) {
     searchQuery.value = ''
+    nextTick(() => searchButtonRef.value?.focus())
     return
   }
   nextTick(() => searchInputRef.value?.focus())

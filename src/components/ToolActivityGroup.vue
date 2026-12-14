@@ -1,8 +1,14 @@
 <template>
   <div class="tool-activity-group">
-    <button type="button" class="tool-activity-toggle" :aria-expanded="expanded" @click="expanded = !expanded">
+    <button
+      type="button"
+      class="tool-activity-toggle"
+      :class="{ running: isRunning }"
+      :aria-expanded="expanded"
+      @click="expanded = !expanded"
+    >
       <Icon :name="groupIcon" />
-      <span class="tool-activity-summary">{{ summary }}</span>
+      <span class="tool-activity-summary" :title="summary">{{ summary }}</span>
       <span v-if="totalDiffStats.additions || totalDiffStats.removals" class="tool-activity-diff-stats">
         <span v-if="totalDiffStats.additions" class="is-added">+{{ totalDiffStats.additions }}</span>
         <span v-if="totalDiffStats.removals" class="is-removed">-{{ totalDiffStats.removals }}</span>
@@ -38,30 +44,13 @@ import {
   groupToolsForDisplay,
   normalizeFileKey
 } from '../utils/fileDiffAggregate.js'
+import {
+  buildToolActivitySummary,
+  getToolGroupIcon
+} from '../utils/toolActivitySummary.js'
 
 const props = defineProps({ tools: { type: Array, required: true } })
 const expanded = ref(false)
-
-const kind = tool => {
-  const name = String(tool.name || '').toLowerCase()
-  if (/toolsearch|discoverskills|skill/.test(name)) return 'load'
-  if (/websearch|webfetch|search_web|fetch/.test(name)) return 'search'
-  if (/edit|write|notebook/.test(name)) return 'edit'
-  if (/read|glob|grep|ls|list/.test(name)) return 'read'
-  if (/powershell|bash|shell|exec|terminal/.test(name)) return 'command'
-  return 'other'
-}
-
-const actionLabels = {
-  load: '加载工具',
-  read: '读取文件',
-  search: '搜索网页',
-  edit: '编辑文件',
-  command: '运行命令',
-  other: '调用工具'
-}
-
-const categories = computed(() => [...new Set(props.tools.map(kind))])
 
 const displayEntries = computed(() => groupToolsForDisplay(props.tools))
 
@@ -93,36 +82,18 @@ const totalDiffStats = computed(() => {
   return { additions, removals }
 })
 
-const groupIcon = computed(() => {
-  const list = categories.value
-  if (list.includes('edit')) return 'pencil'
-  if (list.includes('read')) return 'book'
-  if (list.includes('search')) return 'search'
-  if (list.includes('load')) return 'wrench'
-  if (list.includes('command')) return 'terminal'
-  return 'wrench'
-})
-
-const joinActions = items => (
-  items.length <= 1
-    ? (items[0] || '')
-    : `${items.slice(0, -1).join('、')}并${items[items.length - 1]}`
-)
-
-const summary = computed(() => {
-  const running = props.tools.some(tool => tool.status === 'running')
-  if (categories.value.length === 1 && categories.value[0] === 'edit' && editedFiles.value.length > 0) {
-    return `${running ? '正在编辑' : '已编辑'} ${editedFiles.value.length} 个文件${running ? '…' : ''}`
-  }
-  const actions = joinActions(categories.value.map(item => actionLabels[item]))
-  return `${running ? '正在' : '已'}${actions}${running ? '…' : ''}`
-})
+const isRunning = computed(() => props.tools.some(tool => tool.status === 'running'))
+const groupIcon = computed(() => getToolGroupIcon(props.tools))
+const summary = computed(() => buildToolActivitySummary(props.tools))
 </script>
 
 <style scoped>
-/* 分组标题与净变更统计对齐 */
+/* 分组标题单行截断，与净变更统计和展开箭头对齐 */
 .tool-activity-summary {
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tool-activity-diff-stats {

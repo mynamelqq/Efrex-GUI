@@ -148,7 +148,17 @@ export function useSessionStore(api) {
     sending.add(target.sessionKey)
     target.error = ''
     try {
-      await api.send({ ...payload, sessionKey: target.sessionKey, submissionId: crypto.randomUUID(), rawDraft })
+      // IPC 只接收普通数据，避免组件附带的响应式附件触发克隆错误。
+      const request = JSON.parse(JSON.stringify({
+        text: payload.text,
+        attachments: payload.attachments,
+        images: payload.images,
+        displayImages: payload.displayImages,
+        sessionKey: target.sessionKey,
+        submissionId: crypto.randomUUID(),
+        rawDraft
+      }))
+      await api.send(request)
       if (consumeDraft) {
         if (target.draft === draftText) target.draft = ''
         target.attachments = target.attachments.filter(item => !attachmentIds.has(item.id))

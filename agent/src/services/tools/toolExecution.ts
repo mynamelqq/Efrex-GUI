@@ -24,7 +24,8 @@ import {
 	processToolResultBlock
 } from 'src/utils/toolResultStorage.js';
 // import { Stream } from '../../utils/stream.js'
-import { formatZodValidationError } from 'src/utils/toolErrors.js';
+import { formatError, formatZodValidationError } from 'src/utils/toolErrors.js';
+import { AbortError, ShellError } from 'src/utils/errors.js';
 import { randomUUID } from 'node:crypto';
 import { MCPServerConnection } from '../mcp/types.js';
 import { mcpInfoFromString } from 'src/utils/mcpStringUtils.js';
@@ -505,8 +506,11 @@ export async function* runToolUse(
 			}
 		}
 	} catch (error) {
-		const msg = error instanceof Error ? error.message : String(error);
-		const detail = `Error calling tool (${tool.name}): ${msg}`;
+		const formatted = formatError(error);
+		const detail =
+			error instanceof ShellError || error instanceof AbortError
+				? formatted
+				: `Error calling tool (${tool.name}): ${formatted}`;
 		yield {
 			message: createUserMessage({
 				content: [

@@ -7,6 +7,23 @@ contextBridge.exposeInMainWorld('windowControls', {
   isMaximized: () => ipcRenderer.invoke('window:is-maximized')
 })
 
+contextBridge.exposeInMainWorld('workspaceFiles', {
+  listDirectory: payload => ipcRenderer.invoke('workspace-files:list', payload),
+  readText: payload => ipcRenderer.invoke('workspace-files:read', payload)
+})
+
+contextBridge.exposeInMainWorld('sidebarTerminal', {
+  start: payload => ipcRenderer.invoke('terminal:start', payload),
+  write: (id, data) => ipcRenderer.send('terminal:write', { id, data }),
+  resize: (id, size) => ipcRenderer.send('terminal:resize', { id, ...size }),
+  close: id => ipcRenderer.send('terminal:close', { id }),
+  onEvent: callback => {
+    const listener = (_event, payload) => callback(payload)
+    ipcRenderer.on('terminal:event', listener)
+    return () => ipcRenderer.removeListener('terminal:event', listener)
+  }
+})
+
 contextBridge.exposeInMainWorld('fileDialog', {
   pickFiles: () => ipcRenderer.invoke('dialog:pick-attachment', 'file'),
   pickFolder: () => ipcRenderer.invoke('dialog:pick-attachment', 'folder'),
@@ -22,6 +39,8 @@ contextBridge.exposeInMainWorld('fileDialog', {
   readClipboard: () => ipcRenderer.invoke('clipboard:read')
 })
 contextBridge.exposeInMainWorld('agent', {
+  workspaceTrustStatus: workspace => ipcRenderer.invoke('workspace:trust-status', workspace),
+  trustWorkspace: workspace => ipcRenderer.invoke('workspace:trust', workspace),
   create: payload => ipcRenderer.invoke('agent:create', payload),
   load: payload => ipcRenderer.invoke('agent:load', payload),
   branch: payload => ipcRenderer.invoke('agent:branch', payload),

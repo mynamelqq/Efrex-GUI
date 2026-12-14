@@ -254,3 +254,64 @@ export function applyWordHighlightsToHtml(html, ranges, className) {
   if (markActive) result += closeMark
   return result
 }
+
+/**
+ * Overlay non-overlapping character ranges with per-range class names onto
+ * syntax-highlighted HTML without breaking nested tags.
+ */
+export function applyRangesToHtml(html, ranges) {
+  if (!ranges || !ranges.length) return html
+  const closeMark = '</mark>'
+  let result = ''
+  let rangeIndex = 0
+  let textPos = 0
+  let activeClass = ''
+  let i = 0
+
+  while (i < html.length) {
+    if (html[i] === '<') {
+      const closeIdx = html.indexOf('>', i)
+      if (closeIdx !== -1) {
+        const tag = html.slice(i, closeIdx + 1)
+        if (activeClass) {
+          result += `${closeMark}${tag}<mark class="${activeClass}">`
+        } else {
+          result += tag
+        }
+        i = closeIdx + 1
+        continue
+      }
+    }
+
+    let token = html[i]
+    let nextI = i + 1
+    if (html[i] === '&') {
+      const semiIdx = html.indexOf(';', i)
+      if (semiIdx !== -1 && semiIdx - i <= 10) {
+        token = html.slice(i, semiIdx + 1)
+        nextI = semiIdx + 1
+      }
+    }
+
+    while (rangeIndex < ranges.length && textPos >= ranges[rangeIndex].end) {
+      rangeIndex++
+    }
+    const activeRange = ranges[rangeIndex]
+    const nextClass = (activeRange && textPos >= activeRange.start && textPos < activeRange.end)
+      ? activeRange.className
+      : ''
+
+    if (nextClass !== activeClass) {
+      if (activeClass) result += closeMark
+      if (nextClass) result += `<mark class="${nextClass}">`
+      activeClass = nextClass
+    }
+
+    result += token
+    textPos++
+    i = nextI
+  }
+
+  if (activeClass) result += closeMark
+  return result
+}

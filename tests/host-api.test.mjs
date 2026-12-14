@@ -3,7 +3,34 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { loadDesktopHistory, loadDesktopSession, readDesktopConnection, saveDesktopConnection } from '../dist/agent-host.mjs'
+import { loadDesktopHistory, loadDesktopSession, readDesktopConnection, saveDesktopConnection, isDesktopWorkspaceTrusted, trustDesktopWorkspace } from '../dist/agent-host.mjs'
+
+test('workspace trust requires explicit approval and persists separately from project history', () => {
+  const configDir = mkdtempSync(path.join(tmpdir(), 'efrex-host-trust-'))
+  const previous = process.env.Efrex_CONFIG_DIR
+  process.env.Efrex_CONFIG_DIR = configDir
+  const workspace = path.join(configDir, 'workspace')
+  const other = path.join(workspace, 'child')
+  mkdirSync(other, { recursive: true })
+  mkdirSync(path.join(configDir, 'projects', 'workspace'), { recursive: true })
+  const cwd = process.cwd()
+  try {
+    assert.equal(isDesktopWorkspaceTrusted(workspace), false)
+    trustDesktopWorkspace(workspace)
+    assert.equal(isDesktopWorkspaceTrusted(workspace), true)
+    assert.equal(isDesktopWorkspaceTrusted(other), false)
+    assert.equal(isDesktopWorkspaceTrusted(path.join(workspace, '.')), true)
+    trustDesktopWorkspace(workspace)
+    assert.equal(JSON.parse(readFileSync(path.join(configDir, 'trusted-workspaces.json'), 'utf8')).length, 1)
+    assert.equal(process.cwd(), cwd)
+    writeFileSync(path.join(configDir, 'trusted-workspaces.json'), 'invalid')
+    assert.throws(() => isDesktopWorkspaceTrusted(workspace))
+  } finally {
+    if (previous === undefined) delete process.env.Efrex_CONFIG_DIR
+    else process.env.Efrex_CONFIG_DIR = previous
+    rmSync(configDir, { recursive: true, force: true })
+  }
+})
 
 test('main-process history reads CLI project transcripts without a worker', async () => {
   const configDir = mkdtempSync(path.join(tmpdir(), 'efrex-host-history-'))

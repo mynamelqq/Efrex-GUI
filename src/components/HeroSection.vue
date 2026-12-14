@@ -6,6 +6,7 @@
     </div>
 
     <div class="composer-stack">
+      <div v-if="error" class="chat-error home-error" role="alert">{{ error }}</div>
       <div class="composer-context">
         <span class="context-item is-static">
           <Icon name="laptop" />
@@ -169,6 +170,7 @@ import { getNameFromPath } from '../utils/imagePaste.js'
 import { workspaceKey } from '../utils/workspace.js'
 
 const props = defineProps({
+  error: { type: String, default: '' },
   modelValue: { type: String, default: '' },
   sessionTarget: { type: Object, default: null },
   attachments: { type: Array, default: () => [] },

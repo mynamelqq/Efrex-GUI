@@ -68,8 +68,21 @@ async function run() {
   const initial = await evaluate('window.agent.snapshot()')
   assert.equal(initial.sessions.find(session => session.id === id).date, historyDate.toISOString())
     assert.equal(await evaluate(`document.querySelectorAll('.recent-link .session-indicator').length`), 0)
+    const historyKey = initial.sessions.find(session => session.id === id).sessionKey
+    assert.equal(await evaluate(`window.agent.workspaceTrustStatus(${JSON.stringify(workspace)}).then(value => value.trusted)`), false)
+    assert.equal(await evaluate(`window.agent.warmup({ sessionKey: ${JSON.stringify(historyKey)} }).then(() => false, () => true)`), true)
+    assert.equal(await evaluate(`window.agent.create({ workspace: ${JSON.stringify(workspace)} }).then(() => false, () => true)`), true)
     await evaluate(`document.querySelector('.recent-link').click()`)
+    await until(() => evaluate(`!!document.querySelector('.workspace-trust-dialog[open]')`), 'workspace trust prompt')
+    await evaluate(`document.querySelector('.workspace-trust-dialog .secondary-button').click()`)
+    await until(() => evaluate(`!document.querySelector('.workspace-trust-dialog')`), 'workspace trust cancelled')
+    assert.equal(await evaluate(`window.agent.workspaceTrustStatus(${JSON.stringify(workspace)}).then(value => value.trusted)`), false)
+    assert.equal(await evaluate(`!!document.querySelector('.chat-compose textarea')`), false)
+    await evaluate(`document.querySelector('.recent-link').click()`)
+    await until(() => evaluate(`!!document.querySelector('.workspace-trust-dialog[open]')`), 'workspace trust prompt again')
+    await evaluate(`document.querySelector('.workspace-trust-dialog .settings-save').click()`)
     await until(() => evaluate(`!!document.querySelector('.chat-compose textarea')`), 'read-only history')
+    assert.equal(await evaluate(`window.agent.workspaceTrustStatus(${JSON.stringify(workspace)}).then(value => value.trusted)`), true)
     assert.equal(await evaluate(`window.agent.warmup({ sessionKey: ${JSON.stringify(initial.sessions.find(session => session.id === id).sessionKey)} })`), true)
     assert.equal(modelRequests, 0)
     const warmed = (await evaluate('window.agent.snapshot()')).sessions.find(session => session.id === id)
@@ -98,14 +111,28 @@ async function run() {
     const attached = new Promise(resolve => win.webContents.once('did-finish-load', resolve))
     win.reload()
     await attached
-    await until(() => evaluate(`!!document.querySelector('.recent-link .session-indicator.is-running')`), 'running spinner')
-    const spinner = await evaluate(`(() => {
-      const indicator = document.querySelector('.recent-link .session-indicator.is-running')
-      const title = indicator.parentElement.querySelector('.session-link-title')
-      return { animation: getComputedStyle(indicator).animationName, right: indicator.getBoundingClientRect().left >= title.getBoundingClientRect().right }
-    })()`)
-    assert.equal(spinner.animation, 'session-spin')
-    assert.equal(spinner.right, true)
+    const checkWave = async (selector, width, height) => {
+      await until(() => evaluate(`!!document.querySelector('${selector} .agent-activity')`), 'running wave')
+      const wave = await evaluate(`(() => {
+        const root = document.querySelector('${selector} .agent-activity')
+        const bars = [...root.querySelectorAll('.activity-bar')]
+        const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+        return {
+          size: [root.offsetWidth, root.offsetHeight],
+          count: bars.length,
+          timing: bars.every((bar, index) => {
+            const style = getComputedStyle(bar)
+            return reduced ? style.animationName === 'none' :
+              style.animationName !== 'none' && style.animationDuration === '1.4s' &&
+              Math.round(parseFloat(style.animationDelay) * 1000) === -840 + index * 120
+          })
+        }
+      })()`)
+      assert.deepEqual(wave, { size: [width, height], count: 5, timing: true })
+    }
+    await checkWave('.recent-link .session-indicator.is-running', 16, 16)
+    assert.equal(await evaluate(`[...document.querySelectorAll('.session-indicator.is-running')].every(item =>
+      item.getBoundingClientRect().left >= item.previousElementSibling.getBoundingClientRect().right)`), true)
     await win.webContents.capturePage().then(image => writeFileSync(path.join(directory, 'sidebar-running.png'), image.toPNG())).catch(error => console.warn('Optional screenshot:', error.message))
     await evaluate('windowControls.close()')
     assert.equal(win.isVisible(), false)
@@ -125,6 +152,7 @@ async function run() {
     await typeMessage('smoke-6')
     await evaluate(`document.querySelector('.chat-compose .send-button').click()`)
     await until(() => evaluate(`!!document.querySelector('.chat-compose .stop-button')`), 'stop button after send')
+    await checkWave('.agent-run-toggle.running', 20, 18)
     await typeMessage('smoke-7')
     await until(() => evaluate(`!!document.querySelector('.chat-compose .send-button') && !document.querySelector('.chat-compose .stop-button')`), 'send button while agent runs')
     await evaluate(`document.querySelector('.chat-compose .send-button').click()`)
@@ -152,6 +180,7 @@ async function run() {
     assert.equal(await evaluate(`!![...document.querySelectorAll('.recent-link')].find(link => link.textContent.includes('示例历史')).querySelector('.session-indicator')`), false)
     await evaluate(`[...document.querySelectorAll('.recent-link')].find(link => link.textContent.includes('示例历史')).click()`)
     await until(() => evaluate(`document.querySelector('.chat-compose textarea')?.value === '历史草稿'`), 'persistent draft after reload')
+    assert.equal(await evaluate(`document.querySelectorAll('.agent-run .agent-activity').length`), 0)
     assert.equal(errors.length, 0, errors.join('\n'))
     const saved = new SessionRepository(path.join(profile, 'session-state')).snapshotDrafts()
     assert.ok(Object.values(saved).some(draft => draft.text === '历史草稿'))

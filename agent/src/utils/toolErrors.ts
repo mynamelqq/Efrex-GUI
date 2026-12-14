@@ -1,25 +1,45 @@
 import type { ZodError } from 'zod/v4'
-import { AbortError} from './errors'
+import { AbortError, ShellError } from './errors'
 import { INTERRUPT_MESSAGE_FOR_TOOL_USE } from './messages.js'
 
-// export function formatError(error: unknown): string {
-//   if (error instanceof AbortError) {
-//     return error.message || INTERRUPT_MESSAGE_FOR_TOOL_USE
-//   }
-//   if (!(error instanceof Error)) {
-//     return String(error)
-//   }
-//   const parts = getErrorParts(error)
-//   const fullMessage =
-//     parts.filter(Boolean).join('\n').trim() || 'Command failed with no output'
-//   if (fullMessage.length <= 10000) {
-//     return fullMessage
-//   }
-//   const halfLength = 5000
-//   const start = fullMessage.slice(0, halfLength)
-//   const end = fullMessage.slice(-halfLength)
-//   return `${start}\n\n... [${fullMessage.length - 10000} characters truncated] ...\n\n${end}`
-// }
+function getErrorParts(error: Error): string[] {
+  if (error instanceof ShellError) {
+    const parts: string[] = []
+    if (error.interrupted) {
+      parts.push('Command timed out or was interrupted')
+    }
+    if (error.code !== 0) {
+      parts.push(`Exit code ${error.code}`)
+    }
+    if (error.stderr) {
+      parts.push(error.stderr)
+    }
+    if (error.stdout) {
+      parts.push(error.stdout)
+    }
+    return parts
+  }
+  return [error.message]
+}
+
+export function formatError(error: unknown): string {
+  if (error instanceof AbortError) {
+    return error.message || INTERRUPT_MESSAGE_FOR_TOOL_USE
+  }
+  if (!(error instanceof Error)) {
+    return String(error)
+  }
+  const parts = getErrorParts(error)
+  const fullMessage =
+    parts.filter(Boolean).join('\n').trim() || 'Command failed with no output'
+  if (fullMessage.length <= 10000) {
+    return fullMessage
+  }
+  const halfLength = 5000
+  const start = fullMessage.slice(0, halfLength)
+  const end = fullMessage.slice(-halfLength)
+  return `${start}\n\n... [${fullMessage.length - 10000} characters truncated] ...\n\n${end}`
+}
 
 
 /**

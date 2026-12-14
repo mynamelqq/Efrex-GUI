@@ -1,26 +1,38 @@
 <template>
   <div v-if="summary.files.length" class="changed-files-bar" :class="{ expanded }">
-    <button
-      type="button"
-      class="changed-files-toggle"
-      :aria-expanded="expanded"
-      @click="expanded = !expanded"
-    >
-      <span class="changed-files-label">{{ summaryLabel }}</span>
-      <span v-if="summary.totalAdditions || summary.totalRemovals" class="changed-files-stats">
-        <span v-if="summary.totalAdditions" class="is-added">+{{ summary.totalAdditions }}</span>
-        <span v-if="summary.totalRemovals" class="is-removed">-{{ summary.totalRemovals }}</span>
-      </span>
-      <Icon name="chevron-right" class="changed-files-chevron" :class="{ expanded }" />
-    </button>
+    <div class="changed-files-header">
+      <button
+        type="button"
+        class="changed-files-toggle"
+        :aria-expanded="expanded"
+        @click="expanded = !expanded"
+      >
+        <span class="changed-files-label">{{ summaryLabel }}</span>
+        <span v-if="summary.totalAdditions || summary.totalRemovals" class="changed-files-stats">
+          <span v-if="summary.totalAdditions" class="is-added">+{{ summary.totalAdditions }}</span>
+          <span v-if="summary.totalRemovals" class="is-removed">-{{ summary.totalRemovals }}</span>
+        </span>
+        <Icon name="chevron-right" class="changed-files-chevron" :class="{ expanded }" />
+      </button>
+      <button
+        type="button"
+        class="changed-files-view-btn"
+        @click="emit('view-changes', { message })"
+      >
+        <Icon name="diff" class="changed-files-view-icon" />
+        <span>查看变更</span>
+      </button>
+    </div>
     <div class="accordion-panel" :class="{ 'is-open': expanded }" :aria-hidden="!expanded">
       <div class="accordion-inner">
         <div class="changed-files-list">
-          <div
+          <button
             v-for="file in summary.files"
             :key="file.key"
+            type="button"
             class="changed-file-row"
             :title="file.filePath"
+            @click="emit('view-changes', { message, fileKey: file.key })"
           >
             <Icon name="file" class="changed-file-icon" />
             <span class="changed-file-info">
@@ -34,7 +46,7 @@
               <span v-if="file.additions" class="is-added">+{{ file.additions }}</span>
               <span v-if="file.removals" class="is-removed">-{{ file.removals }}</span>
             </span>
-          </div>
+          </button>
         </div>
       </div>
     </div>
@@ -49,6 +61,8 @@ import { summarizeMessageFileChanges } from '../utils/fileDiffAggregate.js'
 const props = defineProps({
   message: { type: Object, required: true }
 })
+
+const emit = defineEmits(['view-changes'])
 
 const expanded = ref(false)
 const summary = computed(() => summarizeMessageFileChanges(props.message))
@@ -72,9 +86,17 @@ const summaryLabel = computed(() => {
   background: #fafafa;
 }
 
+/* 顶部汇总行：左侧折叠触发 + 右侧查看变更按钮 */
+.changed-files-header {
+  display: flex;
+  align-items: center;
+  min-height: 38px;
+}
+
 .changed-files-toggle {
   display: flex;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   min-height: 38px;
   padding: 6px 12px;
   align-items: center;
@@ -88,6 +110,32 @@ const summaryLabel = computed(() => {
 
 .changed-files-toggle:hover {
   background: #f2f3f5;
+}
+
+.changed-files-view-btn {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  height: 26px;
+  margin-right: 6px;
+  padding: 0 9px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  transition: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+}
+
+.changed-files-view-btn:hover {
+  background: #eceef1;
+  color: var(--text);
+}
+
+.changed-files-view-icon {
+  width: 13px;
+  height: 13px;
 }
 
 .changed-files-label {
@@ -116,11 +164,19 @@ const summaryLabel = computed(() => {
 
 .changed-file-row {
   display: flex;
+  width: 100%;
   min-height: 34px;
   padding: 5px 12px;
   align-items: center;
   gap: 8px;
+  background: transparent;
   font-size: 13px;
+  text-align: left;
+  transition: background var(--duration-fast) var(--ease);
+}
+
+.changed-file-row:hover {
+  background: #f5f6f8;
 }
 
 .changed-file-icon {

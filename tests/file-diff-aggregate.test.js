@@ -3,9 +3,12 @@ import assert from 'node:assert/strict'
 import { createReplacePatch } from '../src/utils/structuredDiff.js'
 import {
   applyHunksToText,
+  collectTurnFileChanges,
   computeAggregatedFileDiff,
+  formatRelativeFilePath,
   groupToolsForDisplay,
-  summarizeMessageFileChanges
+  summarizeMessageFileChanges,
+  summarizeMessagesFileChanges
 } from '../src/utils/fileDiffAggregate.js'
 
 const makeEditTool = (id, filePath, before, after, oldString, newString, status = 'done') => ({
@@ -226,4 +229,55 @@ test('summarizeMessageFileChanges aggregates edits across multiple steps and dis
   assert.equal(summary.files[1].removals, 0)
   assert.equal(summary.totalAdditions, 4)
   assert.equal(summary.totalRemovals, 2)
+  assert.ok(Array.isArray(summary.files[0].hunks) && summary.files[0].hunks.length > 0)
+  assert.equal(summary.files[0].finalContent, a2)
+})
+
+test('collectTurnFileChanges and summarizeMessagesFileChanges aggregate across turns', () => {
+  const fileA = 'e:\\efrex\\src\\components\\ChatSideTabs.vue'
+  const v0 = 'line1\nline2\nline3\n'
+  const v1 = 'line1-edited\nline2\nline3\n'
+  const v2 = 'line1-edited\nline2\nline3-edited\n'
+
+  const messages = [
+    { role: 'user', content: '第一轮修改' },
+    {
+      role: 'assistant',
+      steps: [{ tools: [makeEditTool('e1', fileA, v0, v1, 'line1', 'line1-edited')] }]
+    },
+    { role: 'user', content: '第二轮修改' },
+    {
+      role: 'assistant',
+      steps: [{ tools: [makeEditTool('e2', fileA, v1, v2, 'line3', 'line3-edited')] }]
+    }
+  ]
+
+  const turns = collectTurnFileChanges(messages)
+  assert.equal(turns.length, 2)
+  assert.equal(turns[0].prompt, '第一轮修改')
+  assert.equal(turns[1].prompt, '第二轮修改')
+
+  const all = summarizeMessagesFileChanges(messages)
+  assert.equal(all.files.length, 1)
+  assert.equal(all.files[0].additions, 2)
+  assert.equal(all.files[0].removals, 2)
+  assert.equal(all.files[0].finalContent, v2)
+})
+
+test('formatRelativeFilePath strips workspace prefix cleanly on Windows paths', () => {
+  const formatted = formatRelativeFilePath('E:\\efrex\\src\\components\\ChatSideTabs.vue', 'e:\\efrex\\')
+  assert.deepEqual(formatted, {
+    dirPath: 'src/components/',
+    relativeDir: 'src/components',
+    fileName: 'ChatSideTabs.vue',
+    displayPath: 'src/components/ChatSideTabs.vue'
+  })
+
+  const rootFile = formatRelativeFilePath('e:\\efrex\\styles.css', 'e:\\efrex')
+  assert.deepEqual(rootFile, {
+    dirPath: '',
+    relativeDir: 'styles.css',
+    fileName: 'styles.css',
+    displayPath: 'styles.css'
+  })
 })

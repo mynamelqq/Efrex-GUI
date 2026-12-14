@@ -17,7 +17,6 @@
         :active-session-id="activeSessionId"
         :active-new-session="activeNewSession"
         :active-title="conversationTitle"
-        :busy="busy"
         :workspace="currentWorkspace"
         :open="sidebarOpen"
         @resume="resumeSession"
@@ -29,34 +28,19 @@
       />
       <main class="main">
         <div class="content">
-          <template v-if="!messages.length && !sessionLoading">
-            <HeroSection
-              :key="selectedKey"
-              :session-target="current"
-              v-model:attachments="chatAttachments"
-              v-model="homeDraft"
-              :model="model"
-              :workspace="currentWorkspace"
-              :projects="knownProjects"
-              :busy="busy"
-              @send="send"
-              @workspace-change="switchWorkspace"
-              @select-workspace="pickWorkspace"
-              @clear-workspace="clearWorkspace"
-              @open-settings="openSettings"
-              @preview-images="openLightbox"
-            />
-            <div v-if="error" class="chat-error home-error">{{ error }}</div>
-          </template>
-
-          <section v-else class="chat-view">
-            <div class="chat-header">
-              <div class="chat-header-title">
+          <ChatWorkspace
+            ref="chatWorkspaceRef"
+            :panels="panels"
+            :state="currentPanel"
+          >
+            <div v-if="showChat || !currentPanel.open" class="chat-header" :class="{ 'hero-header': !showChat }">
+              <div v-if="showChat" class="chat-header-title">
                 <Icon name="folder" />
                 <h2>{{ conversationTitle }}</h2>
               </div>
               <div class="chat-header-actions">
                 <button
+                  v-if="showChat"
                   type="button"
                   class="chat-header-btn"
                   data-tooltip="新任务"
@@ -66,6 +50,7 @@
                   <Icon name="more" />
                 </button>
                 <button
+                  v-if="showChat"
                   type="button"
                   class="chat-header-btn"
                   :data-tooltip="copiedConversation ? '已复制' : '复制对话'"
@@ -76,6 +61,7 @@
                   <Icon :name="copiedConversation ? 'check' : 'share'" />
                 </button>
                 <button
+                  v-if="showChat"
                   type="button"
                   class="chat-header-btn"
                   data-tooltip="模型连接"
@@ -86,18 +72,39 @@
                   <Icon name="sliders" />
                 </button>
                 <button
+                  v-if="!currentPanel.open"
                   type="button"
                   class="chat-header-btn"
-                  :data-tooltip="sidebarOpen ? '收起侧栏' : '展开侧栏'"
-                  :aria-label="sidebarOpen ? '收起侧栏' : '展开侧栏'"
-                  @click="sidebarOpen = !sidebarOpen"
+                  data-tooltip="展开侧栏"
+                  aria-label="展开侧栏"
+                  aria-expanded="false"
+                  aria-controls="chat-side-panel"
+                  @click="currentPanel.open = true"
                 >
                   <Icon name="panel-right" />
                 </button>
               </div>
             </div>
 
-            <div ref="chatMessagesRef" class="chat-messages" @scroll="handleMessagesScroll">
+            <HeroSection
+              v-if="!showChat"
+              :key="selectedKey"
+              :session-target="current"
+              v-model:attachments="chatAttachments"
+              v-model="homeDraft"
+              :model="model"
+              :workspace="currentWorkspace"
+              :projects="knownProjects"
+              :busy="busy"
+              :error="error"
+              @send="send"
+              @workspace-change="switchWorkspace"
+              @select-workspace="pickWorkspace"
+              @clear-workspace="clearWorkspace"
+              @open-settings="openSettings"
+              @preview-images="openLightbox"
+            />
+            <div v-else ref="chatMessagesRef" class="chat-messages" @scroll="handleMessagesScroll">
               <div v-if="sessionLoading" class="chat-column chat-loading" role="status" aria-label="正在加载对话">
                 <div class="skeleton-group">
                   <span class="skeleton-line" aria-hidden="true"></span>
@@ -105,11 +112,12 @@
                   <span class="skeleton-line is-short" aria-hidden="true"></span>
                 </div>
               </div>
-              <div v-else class="chat-column chat-stream">
+              <div v-else ref="chatStreamRef" class="chat-column chat-stream">
                 <article v-for="(message, index) in messages" :key="index" class="chat-message" :class="message.role">
                   <template v-if="message.role === 'assistant'">
                     <AgentRun
-                      v-if="message.status === 'running' || message.steps?.length || message.currentStep?.tools?.length || message.currentStep?.reasoning || (index === lastAssistantIndex && tasks.length)"
+                      :key="`${activeSessionId}:${message.runStartedAt}`"
+                      v-if="message.status === 'running' || message.steps?.some(step => step.content || step.tools?.length) || message.currentStep?.tools?.length || message.currentStep?.content || (index === lastAssistantIndex && tasks.length)"
                       :message="message"
                       :tasks="index === lastAssistantIndex ? tasks : []"
                     />
@@ -117,7 +125,11 @@
                       正在读取附件<span class="loading-dots">···</span>
                     </div>
                     <MarkdownMessage v-if="message.content" :text="message.content" />
-                    <ChangedFilesSummary v-if="message.status !== 'running'" :message="message" />
+                    <ChangedFilesSummary
+                      v-if="message.status !== 'running'"
+                      :message="message"
+                      @view-changes="openChangesPanel"
+                    />
                     <div v-if="message.status === 'error' && !message.content" class="assistant-status">
                       本轮执行失败，已保留记录。
                     </div>
@@ -180,9 +192,9 @@
               </div>
             </div>
 
-            <div ref="chatFooterRef" class="chat-footer">
+            <div v-if="showChat" ref="chatFooterRef" class="chat-footer">
               <button
-                v-if="!autoScrollToBottom && messages.length && !sessionLoading"
+                v-if="canScrollDown && !autoScrollToBottom && messages.length && !sessionLoading"
                 type="button"
                 class="scroll-bottom-btn"
                 aria-label="回到底部"
@@ -253,11 +265,18 @@
                 </div>
               </div>
             </div>
-          </section>
+          </ChatWorkspace>
         </div>
       </main>
     </div>
 
+    <WorkspaceTrustDialog
+      v-if="trustRequest"
+      :workspace="trustRequest.workspace"
+      :saving="trustSaving"
+      :error="trustError"
+      @decide="decideTrust"
+    />
     <SettingsPanel
       v-if="settingsOpen"
       :snapshot="settingsSnapshot"
@@ -301,27 +320,35 @@ import Sidebar from './components/Sidebar.vue'
 import WindowBar from './components/WindowBar.vue'
 import HeroSection from './components/HeroSection.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
+import WorkspaceTrustDialog from './components/WorkspaceTrustDialog.vue'
+import { useWorkspaceTrust } from './composables/useWorkspaceTrust.js'
 import ToolPermissionCard from './components/ToolPermissionCard.vue'
 import MarkdownMessage from './components/MarkdownMessage.vue'
 import ChangedFilesSummary from './components/ChangedFilesSummary.vue'
 import AgentRun from './components/AgentRun.vue'
 import ChatComposer from './components/ChatComposer.vue'
+import ChatWorkspace from './components/ChatWorkspace.vue'
 import MessageActions from './components/MessageActions.vue'
 import QueuedMessages from './components/QueuedMessages.vue'
 import ImageLightbox from './components/ImageLightbox.vue'
 import Icon from './components/Icon.vue'
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { createSessionState, isUnstartedSession } from './session-state.js'
+import { useChatWorkspaces } from './composables/useChatWorkspaces.js'
 import { useSessionStore } from './composables/useSessionStore.js'
 import { uniqueWorkspaces, workspaceKey } from './utils/workspace.js'
 
 const sidebarOpen = ref(true)
+const chatWorkspaceRef = ref(null)
 const infoModal = ref(null)
 const navHistory = ref([{ type: 'home' }])
 const navIndex = ref(0)
 const store = useSessionStore(window.agent)
+const { request: trustRequest, saving: trustSaving, error: trustError, decide: decideTrust, ensureTrusted } = useWorkspaceTrust(window.agent)
 const { busy, sessionLoading, selectedKey, current } = store
+const { panels, currentPanel } = useChatWorkspaces(store)
 const messages = store.slot('messages')
+const showChat = computed(() => !!messages.value.length || sessionLoading.value)
 const tasks = store.slot('tasks')
 const loadingSessionTitle = store.slot('title')
 const error = store.slot('error')
@@ -398,6 +425,8 @@ const settingsSnapshot = ref(null)
 const settingsSaving = ref(false)
 const settingsError = ref('')
 const chatMessagesRef = ref(null)
+const chatStreamRef = ref(null)
+const canScrollDown = ref(false)
 const chatComposerRef = ref(null)
 const chatFooterRef = ref(null)
 const autoScrollToBottom = ref(true)
@@ -406,6 +435,10 @@ const branchingMessage = ref(null)
 const copiedConversation = ref(false)
 const lightboxImages = ref([])
 const lightboxIndex = ref(0)
+
+const openChangesPanel = payload => {
+  chatWorkspaceRef.value?.openChanges(payload)
+}
 
 const openLightbox = payload => {
   const images = Array.isArray(payload?.images) ? payload.images.filter(item => item?.dataUrl) : []
@@ -451,10 +484,25 @@ const refreshHistory = async () => {
   }
 }
 
+const updateScrollButton = () => {
+  const el = chatMessagesRef.value
+  canScrollDown.value = !!el && el.scrollHeight - el.scrollTop - el.clientHeight > 80
+}
+
+watch([chatMessagesRef, chatStreamRef], ([viewport, stream], _, onCleanup) => {
+  updateScrollButton()
+  if (!viewport || !stream || typeof ResizeObserver === 'undefined') return
+  const observer = new ResizeObserver(updateScrollButton)
+  observer.observe(viewport)
+  observer.observe(stream)
+  onCleanup(() => observer.disconnect())
+}, { flush: 'post' })
+
 const handleMessagesScroll = () => {
   const element = chatMessagesRef.value
   if (!element || sessionLoading.value) return
-  autoScrollToBottom.value = element.scrollHeight - element.scrollTop - element.clientHeight <= 80
+  updateScrollButton()
+  autoScrollToBottom.value = !canScrollDown.value
   current.value.scrollTop = element.scrollTop
   current.value.autoScroll = autoScrollToBottom.value
 }
@@ -538,6 +586,7 @@ const cyclePermissionMode = () => {
 }
 
 const handleGlobalKeydown = event => {
+  if (trustRequest.value) return
   if (
     event.shiftKey
     && event.key === 'Tab'
@@ -644,6 +693,7 @@ const send = async input => {
   if (!target.workspace) {
     const [workspace] = await window.fileDialog.pickFolder()
     if (!workspace) return false
+    if (!await ensureTrusted(workspace)) return false
     const previous = target
     target = await store.create(workspace)
     target.draft = previous.draft
@@ -663,10 +713,12 @@ const send = async input => {
 const switchWorkspace = async (workspace, { silent = false } = {}) => {
   if (!workspace) return
   try {
+    if (!await ensureTrusted(workspace)) return false
     await store.create(workspace)
     rememberWorkspace(currentWorkspace.value)
     pushNav({ type: 'session', ...current.value })
     void window.agent.readSettings({ workspace: currentWorkspace.value })
+    return true
   } catch (cause) { if (!silent) error.value = cause.message }
 }
 
@@ -678,7 +730,7 @@ const clearWorkspace = () => {
 const pickWorkspace = async () => {
   const [workspace] = await window.fileDialog?.pickFolder() || []
   if (!workspace) return null
-  await switchWorkspace(workspace)
+  if (!await switchWorkspace(workspace)) return null
   return currentWorkspace.value
 }
 
@@ -731,6 +783,7 @@ const handleMenuAction = action => {
 
 const resumeSession = async (session, recordNav = true) => {
   try {
+    if (!await ensureTrusted(session.workspace)) return
     await store.select(session)
     rememberWorkspace(currentWorkspace.value)
     if (recordNav) pushNav(session)
@@ -765,6 +818,7 @@ const answerQuestions = submit => {
 }
 
 const newChat = async (recordNav = true) => {
+  if (currentWorkspace.value && !await ensureTrusted(currentWorkspace.value)) return
   if (currentWorkspace.value) await store.create(currentWorkspace.value)
   else selectedKey.value = 'home'
   if (recordNav) pushNav(current.value)
@@ -774,7 +828,7 @@ const newChat = async (recordNav = true) => {
 const openProjectSettings = async workspace => {
   if (!workspace) return
   if (currentWorkspace.value !== workspace) {
-    await switchWorkspace(workspace)
+    if (!await switchWorkspace(workspace)) return
   }
   await openSettings()
 }

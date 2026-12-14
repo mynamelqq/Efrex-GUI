@@ -5,6 +5,29 @@ import { useSessionStore } from '../src/composables/useSessionStore.js'
 import { createSessionState } from '../src/session-state.js'
 import { nextTick } from 'vue'
 
+test('image submissions clone reactive attachments before crossing IPC', async () => {
+  const scope = effectScope()
+  const calls = []
+  const store = scope.run(() => useSessionStore({
+    snapshot: async () => ({ sessions: [createSessionState({ sessionKey: 'a', id: 'a', workspace: 'project' })], drafts: {} }),
+    saveDraft: async () => {},
+    send: async payload => { calls.push(structuredClone(payload)) }
+  }))
+  try {
+    await store.initialize()
+    const target = store.entries.get('a')
+    target.attachments = [{ id: 'image', kind: 'image', base64: 'aGVsbG8=', mediaType: 'image/png' }]
+    const images = target.attachments.map(item => ({ data: item.base64, mediaType: item.mediaType }))
+    assert.throws(() => structuredClone([...target.attachments]))
+    assert.equal(await store.send(target, { text: '', images, rawAttachments: [...target.attachments] }), true)
+    assert.equal(calls.length, 1)
+    assert.deepEqual(calls[0].images, images)
+    assert.equal(calls[0].rawDraft.attachments[0].base64, 'aGVsbG8=')
+    assert.equal('rawAttachments' in calls[0], false)
+    assert.equal(target.attachments.length, 0)
+  } finally { await store.flushDrafts(); scope.stop() }
+})
+
 test('selection persistence follows navigation and ignores background events', async () => {
   const scope = effectScope()
   const selected = []

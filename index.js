@@ -4,10 +4,14 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { SessionProcessManager, canonicalWorkspace } from './desktop/session-manager.js'
 import { SessionRepository } from './desktop/session-repository.js'
+import { registerWorkspaceFilesIpc } from './desktop/workspace-files-ipc.js'
+import { registerTerminalIpc } from './desktop/terminal-ipc.js'
 import { compareSessionDates } from './src/session-order.js'
 import {
   MAX_DESKTOP_IMAGE_FILE_BYTES,
   MAX_DESKTOP_PASTED_IMAGES,
+  isDesktopWorkspaceTrusted,
+  trustDesktopWorkspace,
   inspectDesktopAttachmentPath,
   createDesktopBranch,
   loadDesktopHistory,
@@ -113,19 +117,39 @@ const persistWorkspace = resolved => {//持久化工作区 ，保存到workspace
   } catch {}
 }
 
-const authorizeWorkspace = (senderId, workspace) => {
+const resolveWorkspaceCandidate = (senderId, workspace) => {
   if (typeof workspace !== 'string' || !workspace.trim()) throw new Error('请先选择工作目录')
   const resolved = canonicalWorkspace(workspace)
   const selected = selectedWorkspaces.get(senderId)?.has(resolved)
   const remembered = rememberedWorkspaces.has(resolved)
   const indexed = [...(historySessions.get(senderId)?.values() || [])].includes(resolved)
-  if (!selected && !remembered && !indexed) throw new Error('请先选择工作目录')
+  const restored = [...manager.sessions.values()].some(session => session.workspace === resolved)
+  if (!selected && !remembered && !indexed && !restored) throw new Error('请先选择工作目录')
+  return resolved
+}
+
+const authorizeWorkspace = (senderId, workspace) => {
+  const resolved = resolveWorkspaceCandidate(senderId, workspace)
+  if (!isDesktopWorkspaceTrusted(resolved)) throw new Error('请先信任此项目')
   const workspaces = selectedWorkspaces.get(senderId) || new Set()
   workspaces.add(resolved)
   selectedWorkspaces.set(senderId, workspaces)
-  if (indexed && !remembered) persistWorkspace(resolved)
   return resolved
 }
+
+registerTerminalIpc(authorizeWorkspace)
+
+ipcMain.handle('workspace:trust-status', (event, workspace) => {
+  const resolved = resolveWorkspaceCandidate(event.sender.id, workspace)
+  return { workspace: resolved, trusted: isDesktopWorkspaceTrusted(resolved) }
+})
+ipcMain.handle('workspace:trust', (event, workspace) => {
+  const resolved = resolveWorkspaceCandidate(event.sender.id, workspace)
+  trustDesktopWorkspace(resolved)
+  persistWorkspace(resolved)
+  return resolved
+})
+registerWorkspaceFilesIpc(ipcMain, authorizeWorkspace)
 
 const createWindow = () => {
   const win = new BrowserWindow({
@@ -141,19 +165,22 @@ const createWindow = () => {
       preload: path.join(__dirname, 'preload.cjs')
     }
   })
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  win.webContents.on('will-navigate', event => event.preventDefault())
+  const contents = win.webContents
+  const contentsId = contents.id
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  contents.on('will-navigate', event => event.preventDefault())
   win.on('close', event => {
     if (!quitting) {
       event.preventDefault();
       win.webContents.send('agent:flush-drafts');
       win.hide() }
   })
-  win.webContents.once('destroyed', () => {
-    selectedPaths.delete(win.webContents.id);
-    selectedWorkspaces.delete(win.webContents.id);
-    historySessions.delete(win.webContents.id) }
-    )
+  contents.once('destroyed', () => {
+    selectedPaths.delete(contentsId)
+    selectedWorkspaces.delete(contentsId)
+    historySessions.delete(contentsId)
+    draftFlushWaiters.get(contentsId)?.()
+  })
   if (process.env.NODE_ENV === 'development') win.webContents.openDevTools()
   if (process.env.VITE_DEV_SERVER_URL) {
     win.loadURL(process.env.VITE_DEV_SERVER_URL)
@@ -379,7 +406,6 @@ ipcMain.handle('dialog:pick-attachment', async (event, type) => {
       result.filePaths.forEach(filePath => {
         const resolved = path.resolve(filePath)
         workspaces.add(canonicalWorkspace(resolved))
-        persistWorkspace(canonicalWorkspace(resolved))
       })
       selectedWorkspaces.set(event.sender.id, workspaces)
     }

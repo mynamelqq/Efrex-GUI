@@ -6,4 +6,6 @@
 
 设置文件仍是原有的 `Efrex_CONFIG_DIR/settings.json`（默认 `~/.efrex/settings.json`）。主进程每次从磁盘读取，避免长驻进程的配置缓存；运行中的工作进程通过现有的设置文件变更检测刷新自身状态。
 
+`isDesktopWorkspaceTrusted` / `trustDesktopWorkspace` 使用同一配置目录中的 `trusted-workspaces.json` 保存用户明确批准的真实目录路径。目录选择、最近项目和历史索引只提供候选目录，不构成信任；主进程在创建、加载会话、预热及其他项目操作前检查批准记录，前端仅在用户确认后调用信任 IPC。
+
 `loadDesktopSession(workspace, sessionId)` 是只读历史入口；解析消息链并调用纯函数 `desktopMessages.ts` 生成展示消息，不调用 `processResumedConversation`，不切换 cwd 或初始化 runtime。真正续聊仍由会话专属 worker 执行恢复。主进程的活动会话投影与 renderer 共用 `src/session-state.js`，这两个纯 JavaScript 模块需随 Electron 包发布。

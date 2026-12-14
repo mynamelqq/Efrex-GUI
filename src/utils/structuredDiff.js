@@ -212,8 +212,123 @@ export function buildHunkRows(hunk, filePath = '', hunkIndex = 0) {
       key: `${hunkIndex}-${idx}-${item.type}-${item.lineNumber}`,
       type: item.type,
       sigil,
+      oldLine: item.oldLine,
+      newLine: item.newLine,
       lineNumber: item.lineNumber,
+      code: item.code,
       html: html || ' '
     }
   })
+}
+
+export function splitContentLines(content) {
+  if (typeof content !== 'string') return null
+  const normalized = content.replace(/\r\n/g, '\n')
+  if (!normalized.length) return []
+  const lines = normalized.split('\n')
+  if (normalized.endsWith('\n')) lines.pop()
+  return lines
+}
+
+export function buildContextRows(lines, startLine, endLine, filePath = '', keyPrefix = 'ctx') {
+  if (!Array.isArray(lines) || startLine > endLine) return []
+  const safeStart = Math.max(1, startLine)
+  const safeEnd = Math.min(lines.length, endLine)
+  if (safeStart > safeEnd) return []
+
+  const slice = lines.slice(safeStart - 1, safeEnd).map(normalizeLeadingTabs)
+  const highlighted = slice.length ? highlightLines(slice.join('\n'), filePath) : []
+
+  return slice.map((code, offset) => {
+    const lineNumber = safeStart + offset
+    return {
+      key: `${keyPrefix}-${lineNumber}`,
+      type: 'nochange',
+      sigil: ' ',
+      oldLine: null,
+      newLine: lineNumber,
+      lineNumber,
+      code,
+      html: (highlighted[offset] ?? escapeHtml(code)) || ' '
+    }
+  })
+}
+
+/**
+ * Compute hunk display blocks with unmodified-line gaps between hunks
+ * (plus leading/trailing gaps when line numbers or finalContent indicate omitted context).
+ */
+export function buildDiffBlocks(hunks = [], filePath = '', finalContent = null) {
+  const sourceLines = splitContentLines(finalContent)
+  const canExpand = Array.isArray(sourceLines)
+  const renderedHunks = (hunks || [])
+    .map((hunk, index) => {
+      const rows = buildHunkRows(hunk, filePath, index)
+      if (!rows.length) return null
+      const newLines = rows.map(row => row.newLine).filter(Number.isFinite)
+      const firstNewLine = newLines.length ? newLines[0] : (hunk.newStart || 1)
+      const lastNewLine = newLines.length ? newLines[newLines.length - 1] : Math.max(0, (hunk.newStart || 1) + (hunk.newLines || 0) - 1)
+      return {
+        type: 'hunk',
+        key: `hunk-${hunk.oldStart ?? 0}-${hunk.newStart ?? 0}-${index}`,
+        firstNewLine,
+        lastNewLine,
+        rows
+      }
+    })
+    .filter(Boolean)
+
+  if (!renderedHunks.length) return []
+
+  const blocks = []
+  const firstStart = renderedHunks[0].firstNewLine
+  if (firstStart > 1) {
+    blocks.push({
+      type: 'gap',
+      key: 'gap-top',
+      position: 'top',
+      startLine: 1,
+      endLine: firstStart - 1,
+      count: firstStart - 1,
+      canExpand: canExpand && firstStart - 1 <= sourceLines.length
+    })
+  }
+
+  for (let i = 0; i < renderedHunks.length; i++) {
+    if (i > 0) {
+      const prevEnd = renderedHunks[i - 1].lastNewLine
+      const nextStart = renderedHunks[i].firstNewLine
+      const count = nextStart - prevEnd - 1
+      if (count > 0) {
+        blocks.push({
+          type: 'gap',
+          key: `gap-mid-${i}`,
+          position: 'middle',
+          startLine: prevEnd + 1,
+          endLine: nextStart - 1,
+          count,
+          canExpand: canExpand && nextStart - 1 <= sourceLines.length
+        })
+      }
+    }
+    blocks.push(renderedHunks[i])
+  }
+
+  if (canExpand) {
+    const lastEnd = renderedHunks[renderedHunks.length - 1].lastNewLine
+    const trailingCount = sourceLines.length - lastEnd
+    if (trailingCount > 0) {
+      blocks.push({
+        type: 'gap',
+        key: 'gap-bottom',
+        position: 'bottom',
+        startLine: lastEnd + 1,
+        endLine: sourceLines.length,
+        count: trailingCount,
+        canExpand: true
+      })
+    }
+  }
+
+  return blocks
 }

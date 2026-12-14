@@ -150,18 +150,6 @@ const isDiffTool = computed(() => kind.value === 'write' || kind.value === 'edit
 const isReplaceAll = computed(() => kind.value === 'edit' && Boolean(parsedInput.value.replace_all || props.tool.toolUseResult?.replaceAll))
 const toolIcon = computed(() => ({ question: 'chat', shell: 'terminal', edit: 'code', write: 'file', read: 'book', search: 'search' })[kind.value] || 'code')
 
-const detailTitle = computed(() => {
-  if (kind.value === 'write') {
-    if (props.tool.toolUseResult?.type === 'create') return '新建文件'
-    if (props.tool.toolUseResult?.type === 'update') return '更新文件'
-    return '写入文件'
-  }
-  if (kind.value === 'edit') {
-    return parsedInput.value.old_string === '' ? '新建文件' : '编辑文件'
-  }
-  return ({ question: '问答', shell: '终端', read: '读取文件', search: '搜索' })[kind.value] || props.tool.name || '工具'
-})
-
 const filePath = computed(() => parsedInput.value.file_path || parsedInput.value.path || parsedInput.value.fileName || props.tool.toolUseResult?.filePath || props.tool.toolUseResult?.file?.filePath || '')
 
 const command = computed(() => {
@@ -688,18 +676,21 @@ const copyResult = async () => {
 }
 
 .tool-code-box::-webkit-scrollbar,
-.tool-command-box::-webkit-scrollbar {
+.tool-command-box::-webkit-scrollbar,
+.tool-error-box::-webkit-scrollbar {
   width: 7px;
   height: 7px;
 }
 
 .tool-code-box::-webkit-scrollbar-track,
-.tool-command-box::-webkit-scrollbar-track {
+.tool-command-box::-webkit-scrollbar-track,
+.tool-error-box::-webkit-scrollbar-track {
   background: transparent;
 }
 
 .tool-code-box::-webkit-scrollbar-thumb,
-.tool-command-box::-webkit-scrollbar-thumb {
+.tool-command-box::-webkit-scrollbar-thumb,
+.tool-error-box::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
   border-radius: 999px;
   background: rgba(15, 23, 42, 0.14);
@@ -707,19 +698,22 @@ const copyResult = async () => {
 }
 
 .tool-code-box::-webkit-scrollbar-thumb:hover,
-.tool-command-box::-webkit-scrollbar-thumb:hover {
+.tool-command-box::-webkit-scrollbar-thumb:hover,
+.tool-error-box::-webkit-scrollbar-thumb:hover {
   background: rgba(15, 23, 42, 0.28);
   background-clip: content-box;
 }
 
-/* 柔和浅红错误提示卡 */
+/* 失败输出区：保持与输出框一致的极简底色与滚动限高，不使用红色背景块 */
 .tool-error-box {
-  margin: 8px 0 2px;
-  padding: 9px 11px;
-  border: 1px solid rgba(208, 82, 82, 0.16);
-  border-radius: 8px;
-  background: #fdf2f3;
-  color: #b93838;
+  max-height: 280px;
+  margin: 8px 0 0;
+  padding: 8px 0 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid rgba(15, 23, 42, 0.06);
+  background: transparent;
+  color: var(--text-secondary);
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.6;

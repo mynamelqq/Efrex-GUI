@@ -7,34 +7,18 @@
       type="button"
       class="agent-run-toggle"
       :class="{ running: message.status === 'running' }"
-      :aria-expanded="!!message.thinkingExpanded"
-      @click="message.thinkingExpanded = !message.thinkingExpanded"
+      :aria-expanded="hasSteps ? !!message.thinkingExpanded : undefined"
+      :disabled="!hasSteps"
+      @click="toggleExpanded"
     >
-      <span class="run-label">{{ runLabel }}</span>
-      <Icon name="chevron-right" class="run-chevron" :class="{ expanded: message.thinkingExpanded }" />
+      <AgentActivityIndicator v-if="message.status === 'running'" :active="!!activeRunningSummary" />
+      <span :key="heading" class="run-label" :title="runLabel">{{ heading }}</span>
+      <Icon v-if="hasSteps" name="chevron-right" class="run-chevron" :class="{ expanded: message.thinkingExpanded }" />
     </button>
-    <div class="accordion-panel" :class="{ 'is-open': message.thinkingExpanded }" :aria-hidden="!message.thinkingExpanded">
+    <div v-if="hasSteps" class="accordion-panel" :class="{ 'is-open': message.thinkingExpanded }" :aria-hidden="!message.thinkingExpanded">
       <div class="accordion-inner">
         <div class="agent-run-details">
           <div v-for="(step, index) in visibleSteps" :key="index" class="agent-step">
-            <div v-if="step.reasoning" class="agent-reasoning-group">
-              <button
-                type="button"
-                class="agent-reasoning-toggle"
-                :class="{ running: isReasoningRunning(step) }"
-                :aria-expanded="expandedReasoning.has(index)"
-                @click="toggleReasoning(index)"
-              >
-                <Icon name="bulb" />
-                <span class="reasoning-label">推理过程</span>
-                <Icon name="chevron-right" class="reasoning-chevron" :class="{ expanded: expandedReasoning.has(index) }" />
-              </button>
-              <div class="accordion-panel" :class="{ 'is-open': expandedReasoning.has(index) }" :aria-hidden="!expandedReasoning.has(index)">
-                <div class="accordion-inner">
-                  <div class="agent-step-reasoning">{{ step.reasoning }}</div>
-                </div>
-              </div>
-            </div>
             <MarkdownMessage v-if="step.content" :text="step.content" class="agent-step-text" />
             <ToolActivityGroup v-if="step.tools?.length" :tools="step.tools" />
           </div>
@@ -45,11 +29,16 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import AgentActivityIndicator from './AgentActivityIndicator.vue'
 import Icon from './Icon.vue'
 import MarkdownMessage from './MarkdownMessage.vue'
 import TaskListV2 from '../../agent/src/components/TaskListV2.vue'
 import ToolActivityGroup from './ToolActivityGroup.vue'
+import { buildToolActivitySummary } from '../utils/toolActivitySummary.js'
+
+const IDLE_FALLBACK_HOLD_MS = 800
+const TOOL_LABEL_INTERVAL_MS = 300
 
 const props = defineProps({
   message: { type: Object, required: true },
@@ -63,32 +52,73 @@ const formatDuration = ms => {
   const seconds = totalSeconds % 60
   return seconds ? `用时 ${minutes}m ${seconds}s` : `用时 ${minutes}m`
 }
+const activeRunningSummary = computed(() => {
+  if (props.message.status !== 'running') return ''
+  const allSteps = [...(props.message.steps || [])]
+  if (props.message.currentStep) allSteps.push(props.message.currentStep)
+  const runningTools = []
+  for (const step of allSteps) {
+    for (const tool of step?.tools || []) {
+      if (tool?.status === 'running') runningTools.push(tool)
+    }
+  }
+  return runningTools.length ? buildToolActivitySummary(runningTools) : ''
+})
+const fallbackRunningLabel = computed(() => activeTaskForm.value || '思考中')
+const displayedTool = ref('')
+let lastChange = 0
+
+// 仅监听实际摘要变化，流式内容和任务文案更新不会重置等待时间。
+watch([() => props.message.status, activeRunningSummary], ([status, summary], _, onCleanup) => {
+  if (status !== 'running') {
+    displayedTool.value = ''
+    return
+  }
+  if (summary === displayedTool.value) return
+
+  const commit = () => {
+    displayedTool.value = summary
+    lastChange = performance.now()
+  }
+  const delay = summary
+    ? TOOL_LABEL_INTERVAL_MS - (performance.now() - lastChange)
+    : IDLE_FALLBACK_HOLD_MS
+  if (!displayedTool.value || delay <= 0) {
+    commit()
+    return
+  }
+  const timer = setTimeout(commit, delay)
+  onCleanup(() => clearTimeout(timer))
+}, { immediate: true })
+
 const runLabel = computed(() => {
-  if (props.message.status === 'running') return activeTaskForm.value || '思考中'
+  if (props.message.status === 'running') {
+    return displayedTool.value || fallbackRunningLabel.value
+  }
   const { runStartedAt, runEndedAt } = props.message
   if (runStartedAt != null && runEndedAt != null && runEndedAt >= runStartedAt) {
     return formatDuration(runEndedAt - runStartedAt)
   }
   return '执行过程'
 })
-const expandedReasoning = ref(new Set())
-const toggleReasoning = index => {
-  const next = new Set(expandedReasoning.value)
-  if (next.has(index)) next.delete(index)
-  else next.add(index)
-  expandedReasoning.value = next
-}
-const isReasoningRunning = step => (
-  props.message.status === 'running'
-  && step === props.message.currentStep
-  && !step.tools?.length
-  && !step.content
-)
+const hasVisibleStepContent = step => Boolean(step && (step.content || step.tools?.length))
 const visibleSteps = computed(() => {
-  const steps = props.message.steps || []
+  const steps = (props.message.steps || []).filter(hasVisibleStepContent)
   const current = props.message.currentStep
-  return props.message.status === 'running' && current && (current.reasoning || current.content || current.tools?.length)
+  return props.message.status === 'running' && hasVisibleStepContent(current)
     ? [...steps, current]
     : steps
 })
+const hasSteps = computed(() => visibleSteps.value.length > 0)
+// 展开后命令已在步骤中展示，标题保持简短，避免重复和跳动。
+const heading = computed(() => {
+  if (props.message.status === 'running' && props.message.thinkingExpanded && hasSteps.value) {
+    return activeTaskForm.value || '执行中'
+  }
+  return runLabel.value
+})
+const toggleExpanded = () => {
+  if (!hasSteps.value) return
+  props.message.thinkingExpanded = !props.message.thinkingExpanded
+}
 </script>

@@ -77,7 +77,11 @@
               :aria-label="sessionStatusLabel(session)"
               :title="sessionStatusLabel(session)"
             >
-              <Icon v-if="['starting', 'running'].includes(session.status)" name="loader" />
+              <AgentActivityIndicator
+                v-if="['starting', 'running'].includes(session.status)"
+                compact
+                :active="session.status === 'running'"
+              />
               <Icon v-else-if="session.status === 'queued'" name="clock" />
               <Icon v-else-if="session.status === 'waiting'" name="info" />
               <span v-else class="session-unread-dot"></span>
@@ -106,6 +110,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import AgentActivityIndicator from './AgentActivityIndicator.vue'
 import Icon from './Icon.vue'
 import { isUnstartedSession } from '../session-state.js'
 import { workspaceKey } from '../utils/workspace.js'
