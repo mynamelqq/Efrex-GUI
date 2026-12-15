@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -32,6 +32,7 @@ test('cancelled desktop request releases the worker for the next prompt', async 
     const decoder = new TextDecoder()
     let buffer = ''
     let firstTerminal = false
+    let sessionId = ''
     let secondSent = false
     const deadline = Date.now() + 12000
     while (Date.now() < deadline) {
@@ -43,8 +44,15 @@ test('cancelled desktop request releases the worker for the next prompt', async 
       for (const line of lines) {
         if (!line) continue
         const event = JSON.parse(line)
+        if (event.type === 'session_active') sessionId = event.id
         if (event.type === 'ready') send('send', 'First prompt')
         if (event.type === 'cancelled' && !firstTerminal) {
+          const file = path.join(configDir, 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'), sessionId + '.jsonl')
+          const turns = readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+            .filter(entry => entry.type === 'turn_duration')
+          expect(turns).toHaveLength(1)
+          expect(turns[0]).toMatchObject({ isMeta: true, status: 'cancelled', durationMs: event.durationMs })
+          expect(turns[0].uuid).toBeUndefined()
           firstTerminal = true
           send('send', 'Second prompt')
           secondSent = true

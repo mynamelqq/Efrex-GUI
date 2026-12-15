@@ -13,6 +13,7 @@ const WORKFLOW_ORDER = [
   'web',
   'command',
   'edit',
+  'delete',
   'task',
   'question',
   'load',
@@ -47,6 +48,7 @@ export function classifyToolActivity(tool) {
   if (/toolsearch|discoverskills|skill/.test(lower)) return 'load'
   if (/websearch|webfetch|webscrape|search_web|scrape|fetch/.test(lower)) return 'web'
   if (/edit|write|notebook/.test(lower)) return 'edit'
+  if (name === 'Delete') return 'delete'
   if (/^(glob|grep)$/.test(lower)) return 'search'
   if (/read/.test(lower)) return 'read'
   if (/^(ls|list)$/.test(lower)) return 'list'
@@ -135,7 +137,7 @@ const isCreatedFileBucket = tools => {
   return Boolean(
     firstResult?.type === 'create'
     || firstResult?.originalFile === null
-    || (firstKind === 'edit' && firstInput.old_string === '')
+    || (firstKind === 'edit' && firstResult?.type !== 'update' && firstInput.old_string === '')
     || (firstKind === 'write' && firstResult?.type !== 'update' && firstResult?.originalFile == null)
   )
 }
@@ -523,6 +525,11 @@ const formatCategoryClause = (category, categoryTools, options) => {
       return formatListClause(categoryTools, options)
     case 'edit':
       return formatEditClause(categoryTools, options)
+    case 'delete': {
+      const names = collectEditFiles(categoryTools).map(file => file.fileName)
+      const verb = options.running ? '正在删除' : categoryTools.every(tool => tool.status === 'done') ? '已删除' : '删除'
+      return `${verb} ${formatNameList(names, '文件', 2)}`
+    }
     case 'command':
       return formatCommandClause(categoryTools, options)
     case 'web':

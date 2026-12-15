@@ -1,4 +1,5 @@
 import { createReadStream, realpathSync } from 'node:fs'
+import type { Stats } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { join, resolve } from 'node:path'
@@ -6,6 +7,7 @@ import { getEfrexConfigHomeDir } from './envUtils.js'
 import { cleanImageAttachmentMetaText } from './imagePastePortable.js'
 import { validateUuid } from './sessionStoragePortable.js'
 import { projectDesktopMessages } from './desktopMessages.js'
+import type { TurnDurationEntry } from '../types/logs.js'
 
 export type DesktopSession = {
   id: string
@@ -14,7 +16,7 @@ export type DesktopSession = {
   date: string
 }
 
-export const readDesktopSessionHeader = async (filePath: string) => {
+const scanDesktopSessionHeader = async (filePath: string) => {
   const stream = createReadStream(filePath, { encoding: 'utf8' })
   const rl = createInterface({ input: stream, crlfDelay: Infinity })
   let workspace = ''
@@ -23,6 +25,8 @@ export const readDesktopSessionHeader = async (filePath: string) => {
   try {
     for await (const line of rl) {
       if (!line.trim()) continue
+      // 发现工作目录和首条提问后，只有改名记录还会影响标题。
+      if (workspace && title && !line.includes('custom-title') && !line.includes('\\u')) continue
       let entry: Record<string, any>
       try { entry = JSON.parse(line) } catch { continue }
       if (entry.type === 'custom-title' && typeof entry.customTitle === 'string') customTitle = entry.customTitle
@@ -47,13 +51,39 @@ export const readDesktopSessionHeader = async (filePath: string) => {
   }
 }
 
+// 仅缓存索引信息。CLI 追加消息、改名或替换文件都会使对应条目失效。
+const headerIndex = new Map<string, {
+  version: string
+  result: ReturnType<typeof scanDesktopSessionHeader>
+}>()
+
+export async function readDesktopSessionHeader(filePath: string, info?: Stats) {
+  const file = info ?? await stat(filePath)
+  const version = `${file.ino}:${file.size}:${file.mtimeMs}:${file.ctimeMs}`
+  const cached = headerIndex.get(filePath)
+  headerIndex.delete(filePath)
+  if (cached?.version === version) {
+    headerIndex.set(filePath, cached)
+    return cached.result
+  }
+  const result = scanDesktopSessionHeader(filePath)
+  headerIndex.set(filePath, { version, result })
+  if (headerIndex.size > 512) headerIndex.delete(headerIndex.keys().next().value!)
+  try {
+    return await result
+  } catch (error) {
+    if (headerIndex.get(filePath)?.result === result) headerIndex.delete(filePath)
+    throw error
+  }
+}
+
 /** Read project transcripts without initializing the Agent runtime. */
 export async function loadDesktopHistory(limitPerProject = 20, maxSessions = 100): Promise<DesktopSession[]> {
   const projectsDir = join(getEfrexConfigHomeDir(), 'projects')
   let projects
   try { projects = await readdir(projectsDir, { withFileTypes: true }) }
   catch { return [] }
-  const candidates: Array<{ id: string; filePath: string; modified: number }> = []
+  const candidates: Array<{ id: string; filePath: string; modified: number; info: Stats }> = []
   for (const project of projects) {
     if (!project.isDirectory()) continue
     const projectDir = join(projectsDir, project.name)
@@ -64,7 +94,10 @@ export async function loadDesktopHistory(limitPerProject = 20, maxSessions = 100
       const id = validateUuid(file.name.slice(0, -6))
       if (!id) return null
       const filePath = join(projectDir, file.name)
-      try { return { id, filePath, modified: (await stat(filePath)).mtimeMs } }
+      try {
+        const info = await stat(filePath)
+        return { id, filePath, modified: info.mtimeMs, info }
+      }
       catch { return null }
     }))).filter(Boolean) as typeof candidates
     projectSessions.sort((left, right) => right.modified - left.modified)
@@ -76,7 +109,7 @@ export async function loadDesktopHistory(limitPerProject = 20, maxSessions = 100
   for (const candidate of candidates) {
     if (sessions.length >= maxSessions) break
     let header
-    try { header = await readDesktopSessionHeader(candidate.filePath) }
+    try { header = await readDesktopSessionHeader(candidate.filePath, candidate.info) }
     catch { continue }
     if (!header.workspace || !header.title) continue
     const key = `${process.platform === 'win32' ? header.workspace.toLowerCase() : header.workspace}:${candidate.id}`
@@ -106,11 +139,22 @@ export async function loadDesktopSession(workspace: string, sessionId: string) {
     const stream = createReadStream(filePath, { encoding: 'utf8' })
     const rl = createInterface({ input: stream, crlfDelay: Infinity })
     const records: any[] = []
+    const timings = new Map<string, TurnDurationEntry>()
     let permissionMode: string | undefined
     try {
       for await (const line of rl) {
         try {
           const record = JSON.parse(line)
+          if (record.type === 'turn_duration') {
+            if (record.sessionId === sessionId && typeof record.userMessageUuid === 'string' &&
+              ['done', 'cancelled', 'error'].includes(record.status) &&
+              Number.isSafeInteger(record.startedAt) && record.startedAt >= 0 &&
+              Number.isSafeInteger(record.endedAt) && record.endedAt >= record.startedAt &&
+              record.durationMs === record.endedAt - record.startedAt) {
+              timings.set(record.userMessageUuid, record)
+            }
+            continue
+          }
           if (record.type === 'mode' && typeof record.mode === 'string') permissionMode = record.mode
           if (record.uuid && !record.isSidechain) records.push(record)
         } catch { /* An interrupted write may leave an incomplete final line. */ }
@@ -187,7 +231,7 @@ export async function loadDesktopSession(workspace: string, sessionId: string) {
       } catch { /* Source may have been deleted; retain its ID. */ }
       branchOrigin = { sessionId: sourceId, title: sourceTitle, messageUuid: forked.uuid }
     }
-    return { messages: projectDesktopMessages(selected), permissionMode, title: header.title, branchOrigin }
+    return { messages: projectDesktopMessages(selected, timings), permissionMode, title: header.title, branchOrigin }
   }
   throw new Error('找不到该项目的会话记录')
 }

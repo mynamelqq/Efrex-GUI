@@ -7,6 +7,26 @@ export function workspaceKey(workspace) {
   return value.replace(/\/+$/, '') || value
 }
 
+export function workspaceLinkPath(href, workspace) {
+  if (!workspace) return ''
+  let path
+  try {
+    path = decodeURIComponent(href.split(/[?#]/, 1)[0]).replace(/\\/g, '/')
+  } catch {
+    return ''
+  }
+  if (/^\/[a-z]:\//i.test(path)) path = path.slice(1)
+  if (/^(?:[a-z]:)?\//i.test(path)) {
+    const root = workspaceKey(workspace).replace(/\/$/, '') + '/'
+    if (!workspaceKey(path).startsWith(root)) return ''
+    path = path.slice(root.length)
+  }
+  if (path.includes(':') || path.includes('\0') || path.startsWith('/')) return ''
+  const parts = path.split('/')
+  if (parts.includes('..')) return ''
+  return parts.filter(part => part && part !== '.').join('/')
+}
+
 export function uniqueWorkspaces(workspaces) {
   const seen = new Set()
   return workspaces.filter(workspace => {

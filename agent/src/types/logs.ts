@@ -76,7 +76,21 @@ export type ContentReplacementEntry = {
   replacements: ContentReplacementRecord[]
 }
 
+export type TurnDurationEntry = {
+  type: 'turn_duration'
+  isMeta: true
+  sessionId: string
+  runId: string
+  userMessageUuid: string
+  lastAssistantUuid?: string
+  startedAt: number
+  endedAt: number
+  durationMs: number
+  status: 'done' | 'cancelled' | 'error'
+}
+
 export type Entry =
+  | TurnDurationEntry
   | TranscriptMessage
   | SummaryMessage
   // | CustomTitleMessage

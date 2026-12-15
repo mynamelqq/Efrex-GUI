@@ -112,7 +112,7 @@ const showHunkHeader = hunk => (
   max-height: 360px;
   flex: 1 1 auto;
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: contain var(--tool-overscroll-y, contain);
   scrollbar-gutter: stable;
 }
 
@@ -160,7 +160,7 @@ const showHunkHeader = hunk => (
   display: table-cell;
   min-width: 38px;
   padding: 0 8px 0 10px;
-  color: #9ca3af;
+  color: var(--soft);
   text-align: right;
   vertical-align: top;
   white-space: nowrap;
@@ -171,7 +171,7 @@ const showHunkHeader = hunk => (
   display: table-cell;
   width: 18px;
   padding: 0 4px;
-  color: #9ca3af;
+  color: var(--soft);
   text-align: center;
   vertical-align: top;
   white-space: nowrap;
@@ -235,7 +235,7 @@ const showHunkHeader = hunk => (
 .diff-row.is-separator .diff-gutter {
   padding-top: 2px;
   padding-bottom: 2px;
-  color: #9ca3af;
+  color: var(--soft);
   letter-spacing: 1px;
 }
 

@@ -22,7 +22,7 @@ import { applySettingsChange } from '../src/utils/settings/applySettingsChange.j
 import { getSettingsFilePathForSource, SETTING_SOURCES } from '../src/utils/settings/settings.js'
 import { statSync } from 'node:fs'
 import path from 'node:path'
-import { recordTranscript, flushTranscript } from '../src/utils/sessionStorage.js'
+import { recordTranscript, recordTurnDuration, flushTranscript } from '../src/utils/sessionStorage.js'
 import { loadConversationForResume } from '../src/utils/conservationRecovery.js'
 import { processResumedConversation } from '../src/utils/sessionRestore.js'
 import type { Message } from '../src/package/message.js'
@@ -219,7 +219,7 @@ setInterval(() => {
   scanConfigFiles()
 }, 2000)
 
-async function send(text: string, attachments: string[] = [], pastedImages: DesktopPastedImage[] = []) {
+async function send(text: string, attachments: string[] = [], pastedImages: DesktopPastedImage[] = [], startedAt = Date.now()) {
   if (controller) throw new Error('Request already running')
   if (restoring) throw new Error('正在恢复会话，请稍后发送')
   scanConfigFiles()
@@ -227,9 +227,11 @@ async function send(text: string, attachments: string[] = [], pastedImages: Desk
   if (settingsErrors.length) throw new Error(`配置文件存在 ${settingsErrors.length} 个错误，请先修复后重试。`)
   controller = new AbortController()
   // 每次发送使用独立取消控制器，结束后在 finally 中释放。
-  const runStartedAt = Date.now()
+  const runId = desktopRunId || randomUUID()
+  let userMessageUuid: string | undefined
+  let lastAssistantUuid: string | undefined
   const runUsage = { inputTokens: 0, outputTokens: 0, cachedTokens: 0 }
-  let completion: Record<string, unknown> | null = null
+  let completion: { type: 'done' | 'cancelled' | 'error', usage?: typeof runUsage, message?: string } | null = null
   try {
     await commandsReady
     const tools = assembleToolPool(state.toolPermissionContext, state.mcp.tools)
@@ -285,9 +287,15 @@ async function send(text: string, attachments: string[] = [], pastedImages: Desk
     }
     messages.push(...prepared.messages)
     for (const message of prepared.messages) {
-      if (message.type === 'user' && !message.isMeta) output({ type: 'message', message })
+      if (message.type === 'user' && !message.isMeta) {
+        userMessageUuid ??= message.uuid
+        output({ type: 'message', message })
+      }
     }
-    transcriptParent = await recordTranscript(prepared.messages.filter(message => message.type === 'user' || message.type === 'assistant') as Message[], transcriptParent ?? undefined, messages)
+    // 仅在日志副本上标记新轮次，异常退出时避免按旧版时间戳估算。
+    const initialMessages = prepared.messages.filter(message => message.type === 'user' || message.type === 'assistant')
+      .map(message => message.uuid === userMessageUuid ? { ...message, desktopRunId: runId } : message)
+    transcriptParent = await recordTranscript(initialMessages as Message[], transcriptParent ?? undefined, messages)
     output({ type: 'session_active', id: getSessionId() })
     if (controller.signal.aborted) throw new Error('Request cancelled')
     const systemPrompt = asSystemPrompt(await getSystemPrompt(tools, state.mainLoopModel, [], state.mcp.clients))
@@ -328,22 +336,35 @@ async function send(text: string, attachments: string[] = [], pastedImages: Desk
       }
       if ((event.type === 'assistant' || event.type === 'user') && 'uuid' in event && 'message' in event) {
         messages.push(event as Message)
+        if (event.type === 'assistant') lastAssistantUuid = event.uuid as string
         transcriptParent = await recordTranscript([event as Message], transcriptParent ?? undefined, messages)
       }
       output({ type: 'event', event })
     }
-    await flushTranscript()
-    completion = { type: controller.signal.aborted ? 'cancelled' : 'done', usage: runUsage, durationMs: Date.now() - runStartedAt }
+    completion = { type: controller.signal.aborted ? 'cancelled' : 'done', usage: runUsage }
   } catch (error) {
-    await flushTranscript().catch(() => {})
     completion = controller.signal.aborted
       ? { type: 'cancelled' }
       : { type: 'error', message: error instanceof Error ? error.message : String(error) }
   } finally {
-    // 无论成功、报错或取消，都释放运行状态并发送唯一结束事件。
+    const endedAt = Math.max(startedAt, Date.now())
+    const timing = { startedAt, endedAt, durationMs: endedAt - startedAt }
+    let storageError: string | undefined
+    try {
+      if (completion && userMessageUuid) {
+        await recordTurnDuration({ ...timing, runId, userMessageUuid, lastAssistantUuid, status: completion.type })
+      }
+    } catch {
+      storageError = '本轮用时保存失败'
+    }
+    try {
+      await flushTranscript()
+    } catch {
+      storageError = '会话记录保存失败'
+    }
     controller = null
     if (mcpReloadPending) scheduleMcpReload()
-    if (completion) output(completion)
+    if (completion) output({ ...completion, ...timing, storageError })
   }
 }
 
@@ -428,7 +449,7 @@ for await (const line of createInterface({ input: process.stdin })) {//读取主
       desktopRunId = command.runId || null
     }
     if (command.type === 'send' && typeof command.text === 'string')
-       void send(command.text, Array.isArray(command.attachments) ? command.attachments : [], Array.isArray(command.images) ? command.images : []).catch(error => output({ type: 'error', message: error.message }))
+       void send(command.text, Array.isArray(command.attachments) ? command.attachments : [], Array.isArray(command.images) ? command.images : [], command.startedAt).catch(error => output({ type: 'error', message: error.message }))
     if (command.type === 'cancel') cancelCurrentRun()
     if (command.type === 'permission' && typeof command.id === 'string') {
       const entry = pendingPermissions.get(command.id)

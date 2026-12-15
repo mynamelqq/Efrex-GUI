@@ -1,6 +1,7 @@
 import { app, BrowserWindow } from 'electron'
 import assert from 'node:assert/strict'
 import path from 'node:path'
+import { readFileSync } from 'node:fs'
 
 const directory = process.env.EFREX_SMOKE_PROFILE
 if (!directory) throw new Error('Missing isolated smoke profile')
@@ -35,6 +36,14 @@ void (async () => {
   assert.equal(restored.draft.attachments[1].needsReauthorize, true)
   assert.equal(restored.invalidCount, 1)
   assert.equal(restored.active, false)
+  const expected = JSON.parse(readFileSync(path.join(directory, 'timing.json'), 'utf8'))
+  const timedSession = await win.webContents.executeJavaScript(`window.agent.load({sessionKey: ${JSON.stringify(expected.timedKey)}})`)
+  const turn = timedSession.messages.at(-1)
+  assert.equal(turn.durationMs, expected.durationMs)
+  assert.equal(turn.runStartedAt, expected.runStartedAt)
+  assert.equal(turn.runEndedAt, expected.runEndedAt)
+  assert.equal(turn.durationEstimated, false)
+  console.log('PASS Electron restart: exact turn timing restored')
   console.log('PASS Electron restart: text and inline image restored, external attachment requires authorization, no automatic execution')
   app.quit()
 })().catch(error => {

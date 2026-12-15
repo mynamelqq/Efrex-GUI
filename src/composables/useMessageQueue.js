@@ -14,9 +14,7 @@ export function useMessageQueue({ api, entries, sending, dispatch }) {
     if (!item) return
     processing.add(key)
     try {
-      // 队列由 Vue 响应式状态管理，跨 IPC 前还原成可克隆的普通数据。
-      const payload = JSON.parse(JSON.stringify(item.payload))
-      if (await dispatch(target, payload, item.rawDraft, false)) {
+      if (await dispatch(target, item.payload, item.rawDraft, false)) {
         target.queuedMessages = target.queuedMessages.filter(message => message.id !== item.id)
       } else failed.add(key)
     } finally { processing.delete(key) }
@@ -34,10 +32,15 @@ export function useMessageQueue({ api, entries, sending, dispatch }) {
       return false
     }
     if (!isBusy(target) && !processing.has(target.sessionKey) && !target.queuedMessages.length) return dispatch(target, payload)
-    const item = JSON.parse(JSON.stringify({
-      id: crypto.randomUUID(), payload,
-      rawDraft: { text: target.draft, attachments: target.attachments }
-    }))
+    const item = {
+      id: crypto.randomUUID(),
+      payload: {
+        text: payload.text,
+        attachments: payload.attachments && [...payload.attachments],
+        images: payload.images?.map(image => ({ ...image }))
+      },
+      rawDraft: { text: target.draft, attachments: target.attachments.map(item => ({ ...item })) }
+    }
     target.queuedMessages.push(item)
     target.draft = ''
     target.attachments = []
@@ -88,7 +91,7 @@ export function useMessageQueue({ api, entries, sending, dispatch }) {
   const editQueuedMessage = (target, id) => {
     const item = removeQueuedMessage(target, id)
     if (!item) return false
-    const draft = JSON.parse(JSON.stringify(item.rawDraft))
+    const draft = item.rawDraft
     target.draft = draft.text
     target.attachments = draft.attachments
     return true

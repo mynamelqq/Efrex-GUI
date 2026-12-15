@@ -3,7 +3,58 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { createDesktopBranch } from '../dist/agent-host.mjs'
+import { restoreConversation } from '../src/conversation.js'
 import { loadDesktopHistory, loadDesktopSession, readDesktopConnection, saveDesktopConnection, isDesktopWorkspaceTrusted, trustDesktopWorkspace } from '../dist/agent-host.mjs'
+
+test('turn durations survive history and branching without leaking across turns', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'efrex-turns-'))
+  const previous = process.env.Efrex_CONFIG_DIR
+  process.env.Efrex_CONFIG_DIR = root
+  try {
+    const sessionId = randomUUID()
+    const directory = path.join(root, 'projects', 'test')
+    mkdirSync(directory, { recursive: true })
+    const records = []
+    let parentUuid = null
+    const add = (type, content, timestamp, extra = {}) => {
+      const uuid = randomUUID()
+      records.push({ type, uuid, parentUuid, sessionId, cwd: root, message: { content }, timestamp, ...extra })
+      parentUuid = uuid
+      return uuid
+    }
+    const user = add('user', 'first')
+    const answer = add('assistant', 'answer')
+    records.push({ type: 'turn_duration', sessionId, userMessageUuid: user, lastAssistantUuid: answer,
+      runId: randomUUID(), startedAt: 1000, endedAt: 73000, durationMs: 72000, status: 'done' })
+    for (const status of ['cancelled', 'error']) {
+      const userMessageUuid = add('user', status)
+      records.push({ type: 'turn_duration', sessionId, userMessageUuid, runId: randomUUID(),
+        startedAt: 80000, endedAt: 80250, durationMs: 250, status })
+    }
+    add('user', 'legacy', '2026-01-01T00:00:00Z')
+    add('assistant', 'reply', '2026-01-01T00:00:09Z')
+    add('user', 'interrupted', '2026-01-01T00:00:10Z', { desktopRunId: randomUUID() })
+    add('assistant', 'partial', '2026-01-01T00:00:12Z')
+    add('user', 'unknown')
+    add('assistant', 'no timestamps')
+    writeFileSync(path.join(directory, sessionId + '.jsonl'), records.map(record => JSON.stringify(record)).join('\n') + '\n')
+    const load = async id => restoreConversation((await loadDesktopSession(root, id)).messages)
+      .filter(message => message.role === 'assistant')
+    const turns = await load(sessionId)
+    assert.deepEqual(turns.map(turn => turn.durationMs), [72000, 250, 250, 9000, null, null])
+    assert.equal(turns[1].status, 'cancelled')
+    assert.equal(turns[2].status, 'error')
+    assert.equal(turns[3].durationEstimated, true)
+    const branch = await createDesktopBranch(root, sessionId, answer)
+    assert.deepEqual((await load(branch.id)).map(turn => turn.durationMs), [72000])
+  } finally {
+    if (previous === undefined) delete process.env.Efrex_CONFIG_DIR
+    else process.env.Efrex_CONFIG_DIR = previous
+    rmSync(root, { recursive: true, force: true })
+  }
+})
 
 test('workspace trust requires explicit approval and persists separately from project history', () => {
   const configDir = mkdtempSync(path.join(tmpdir(), 'efrex-host-trust-'))

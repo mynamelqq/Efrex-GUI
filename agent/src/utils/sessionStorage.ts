@@ -1,4 +1,5 @@
 import type { UUID } from 'crypto'
+import type { TurnDurationEntry } from '../types/logs.js'
 
 import { basename } from 'path'
 import { logForDebugging } from './debug.js'
@@ -155,6 +156,11 @@ function getProject(): Project {
 // Desktop workers flush without creating storage for an idle session.
 export async function flushTranscript(): Promise<void> {
   if (project) await project.flush()
+}
+
+// 独立元数据，不参与消息链，也不改变下轮的 parentUuid。
+export async function recordTurnDuration(turn: Omit<TurnDurationEntry, 'type' | 'sessionId' | 'isMeta'>) {
+  await getProject().appendEntry({ type: 'turn_duration', isMeta: true, sessionId: getSessionId(), ...turn })
 }
 
 class Project {

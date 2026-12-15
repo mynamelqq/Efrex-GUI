@@ -76,7 +76,7 @@ const rows = computed(() => {
 .code-viewer-scroll {
   max-height: 360px;
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: contain var(--tool-overscroll-y, contain);
   scrollbar-gutter: stable;
 }
 
@@ -124,7 +124,7 @@ const rows = computed(() => {
   display: table-cell;
   min-width: 38px;
   padding: 0 10px;
-  color: #9ca3af;
+  color: var(--soft);
   text-align: right;
   vertical-align: top;
   white-space: nowrap;

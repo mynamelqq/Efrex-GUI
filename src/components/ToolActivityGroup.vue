@@ -8,14 +8,14 @@
       @click="expanded = !expanded"
     >
       <Icon :name="groupIcon" />
-      <span class="tool-activity-summary" :title="summary">{{ summary }}</span>
-      <span v-if="totalDiffStats.additions || totalDiffStats.removals" class="tool-activity-diff-stats">
+      <span class="tool-activity-label">
+        <span class="tool-activity-summary" :title="summary">{{ summary }}</span>
         <span v-if="totalDiffStats.additions" class="is-added">+{{ totalDiffStats.additions }}</span>
         <span v-if="totalDiffStats.removals" class="is-removed">-{{ totalDiffStats.removals }}</span>
       </span>
       <Icon name="chevron-right" class="tool-activity-chevron" :class="{ expanded }" />
     </button>
-    <div class="accordion-panel" :class="{ 'is-open': expanded }" :aria-hidden="!expanded">
+    <div class="accordion-panel" :class="{ 'is-open': expanded }" :aria-hidden="!expanded" :inert="!expanded">
       <div class="accordion-inner">
         <div class="tool-activity-list">
           <template v-for="entry in displayEntries" :key="entry.key">
@@ -24,7 +24,7 @@
               :file-path="entry.filePath"
               :tools="entry.tools"
             />
-            <ToolCallCard v-else :tool="entry.tool" />
+            <ToolCallCard v-else :tool="entry.tool" @preview-image="$emit('preview-image', $event)" />
           </template>
         </div>
       </div>
@@ -49,6 +49,7 @@ import {
   getToolGroupIcon
 } from '../utils/toolActivitySummary.js'
 
+defineEmits(['preview-image'])
 const props = defineProps({ tools: { type: Array, required: true } })
 const expanded = ref(false)
 
@@ -88,31 +89,32 @@ const summary = computed(() => buildToolActivitySummary(props.tools))
 </script>
 
 <style scoped>
-/* 分组标题单行截断，与净变更统计和展开箭头对齐 */
+.tool-activity-label {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  gap: 6px;
+  white-space: nowrap;
+}
+
 .tool-activity-summary {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.tool-activity-diff-stats {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.is-added,
+.is-removed {
   flex: none;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
 }
 
-.tool-activity-diff-stats .is-added {
+.is-added {
   color: #2e8b57;
-  font-weight: 600;
 }
 
-.tool-activity-diff-stats .is-removed {
+.is-removed {
   color: #d05252;
-  font-weight: 600;
 }
 </style>

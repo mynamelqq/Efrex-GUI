@@ -12,7 +12,7 @@ Electron SessionProcessManager（应用级会话注册表、消息投影和 FIFO
 独立 worker（固定 UUID、Agent runtime、工具与 transcript）
 ```
 
-- `desktop/session-manager.js`：最多 4 个子进程；starting/running/waiting 均占名额，其余任务排队。完成释放活动名额，空闲进程保留 60 秒；队列需要名额时优先回收空闲进程。启动中取消不会继续发送。
+- `desktop/session-manager.js`：最多 6 个子进程；starting/running/waiting 均占名额，其余任务排队。完成释放活动名额，空闲进程保留 60 秒；队列需要名额时优先回收空闲进程。启动中取消不会继续发送。
 - `desktop/worker-transport.js`：开发态 Bun / 打包态 worker 启动、JSON Lines 确认、超时与 Windows 进程树清理。
 - `src/session-state.js`：主进程和 renderer 共用的纯事件 reducer；envelope 为 `{ sessionKey, runId, seq, event }`。重复序号和旧轮次事件被丢弃。
 - `src/composables/useSessionStore.js`：viewed session 与后台执行分开；草稿、附件、授权、问题、任务和滚动状态按会话维护。异步附件读取绑定发起时的会话。

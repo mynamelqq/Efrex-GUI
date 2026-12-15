@@ -13,6 +13,7 @@ export function parseToolInput(input) {
 
 export function getFileToolKind(tool) {
   const name = String(tool?.name || '')
+  if (name === 'Delete') return 'delete'
   if (/edit/i.test(name)) return 'edit'
   if (/write/i.test(name)) return 'write'
   return null
@@ -165,15 +166,18 @@ export function computeAggregatedFileDiff(tools = [], filePath = '') {
     firstResult?.originalFile !== undefined
     || (getFileToolKind(firstTool) === 'edit' && firstInput.old_string === '')
   )
-  const initialContent = firstResult?.originalFile !== undefined
+  const initialContent = firstResult?.type === 'create' ? null : firstResult?.originalFile !== undefined
     ? firstResult.originalFile
     : (getFileToolKind(firstTool) === 'edit' && firstInput.old_string === '' ? null : undefined)
 
-  const finalContent = reconstructAfterTool(lastTool)
+  const deleted = getFileToolKind(lastTool) === 'delete' && lastTool.status === 'done'
+  const finalContent = deleted ? null : reconstructAfterTool(lastTool)
 
-  if (hasInitialSnapshot && finalContent !== null) {
+  if (hasInitialSnapshot && (deleted || finalContent !== null)) {
     let hunks = []
-    if (initialContent === null) {
+    if (deleted) {
+      hunks = createReplacePatch(initialContent ?? '', '', filePath)
+    } else if (initialContent === null) {
       const patch = createAddedFilePatch(finalContent)
       hunks = patch.lines.length > 0 ? [patch] : []
     } else {
@@ -183,6 +187,7 @@ export function computeAggregatedFileDiff(tools = [], filePath = '') {
       hunks,
       stats: summarizeHunks(hunks),
       isNetDiff: true,
+      deleted,
       initialContent,
       finalContent
     }
@@ -246,6 +251,7 @@ function collectMessageFileBuckets(message, fileBuckets) {
   for (const step of allSteps) {
     for (const tool of step?.tools || []) {
       if (!getFileToolKind(tool)) continue
+      if (getFileToolKind(tool) === 'delete' && tool.status !== 'done') continue
       if (tool.status === 'error' || tool.status === 'cancelled') continue
       const filePath = getToolFilePath(tool)
       if (!filePath) continue
@@ -264,12 +270,14 @@ function summarizeFileBuckets(fileBuckets) {
   const files = []
   let createdCount = 0
   let modifiedCount = 0
+  let deletedCount = 0
   let totalAdditions = 0
   let totalRemovals = 0
 
   for (const bucket of fileBuckets.values()) {
-    const { hunks, stats, isNetDiff, initialContent, finalContent } = computeAggregatedFileDiff(bucket.tools, bucket.filePath)
-    if (isNetDiff && stats.additions === 0 && stats.removals === 0) continue
+    const { hunks, stats, isNetDiff, initialContent, finalContent, deleted } = computeAggregatedFileDiff(bucket.tools, bucket.filePath)
+    if (deleted && initialContent === null) continue
+    if (!deleted && isNetDiff && stats.additions === 0 && stats.removals === 0) continue
     const firstTool = bucket.tools[0]
     const firstResult = firstTool?.toolUseResult
     const firstInput = parseToolInput(firstTool?.input)
@@ -277,11 +285,12 @@ function summarizeFileBuckets(fileBuckets) {
     const isCreated = (
       firstResult?.type === 'create'
       || firstResult?.originalFile === null
-      || (firstKind === 'edit' && firstInput.old_string === '')
+      || (firstKind === 'edit' && firstResult?.type !== 'update' && firstInput.old_string === '')
       || (firstKind === 'write' && firstResult?.type !== 'update' && firstResult?.originalFile == null && stats.removals === 0)
     )
-    const changeType = isCreated ? 'created' : 'modified'
-    if (isCreated) createdCount++
+    const changeType = deleted ? 'deleted' : isCreated ? 'created' : 'modified'
+    if (deleted) deletedCount++
+    else if (isCreated) createdCount++
     else modifiedCount++
 
     const { fileName, dirPath } = splitDisplayPath(bucket.filePath)
@@ -303,7 +312,7 @@ function summarizeFileBuckets(fileBuckets) {
     totalRemovals += stats.removals
   }
 
-  return { files, createdCount, modifiedCount, totalAdditions, totalRemovals }
+  return { files, createdCount, modifiedCount, deletedCount, totalAdditions, totalRemovals }
 }
 
 /**
@@ -312,7 +321,7 @@ function summarizeFileBuckets(fileBuckets) {
  */
 export function summarizeMessageFileChanges(message) {
   if (!message || message.role !== 'assistant') {
-    return { files: [], createdCount: 0, modifiedCount: 0, totalAdditions: 0, totalRemovals: 0 }
+    return summarizeFileBuckets(new Map())
   }
   const fileBuckets = new Map()
   collectMessageFileBuckets(message, fileBuckets)

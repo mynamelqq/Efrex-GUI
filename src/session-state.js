@@ -28,7 +28,8 @@ export function reduceSessionEvent(session, envelope) {
     session.runId = envelope.runId
     session.status = 'queued'
     session.error = ''
-    session.messages.push({ role: 'user', content: payload.text, attachments: payload.attachments || [], images: payload.displayImages || [] }, createAssistant())
+    const submittedAt = Date.parse(payload.date)
+    session.messages.push({ role: 'user', content: payload.text, attachments: payload.attachments || [], images: payload.displayImages || [] }, createAssistant(Number.isFinite(submittedAt) ? submittedAt : Date.now()))
     session.loaded = true
     session.title = session.title || payload.text.split('\n')[0].slice(0, 80) || '图片分析'
   }
@@ -67,11 +68,16 @@ export function reduceSessionEvent(session, envelope) {
   }
   if (['done', 'cancelled', 'error', 'exit'].includes(payload.type)) {
     session.status = payload.type === 'error' ? 'error' : payload.type === 'exit' ? 'interrupted' : 'idle'
-    session.error = payload.message || (payload.type === 'exit' ? '任务已中断，可继续发送' : '')
+    session.error = payload.message || payload.storageError || (payload.type === 'exit' ? '任务已中断，可继续发送' : '')
     session.permissionQueue = []
     session.questionQueue = []
     session.question = null
-    if (session.messages.at(-1)?.status === 'running') finishAssistant(session.messages.at(-1), payload.type === 'done' ? 'done' : payload.type === 'cancelled' ? 'cancelled' : 'error', Date.now(), payload.usage)
+    const assistant = session.messages.at(-1)
+    if (assistant?.status === 'running') {
+      const status = payload.type === 'exit' ? 'error' : payload.type
+      const endedAt = payload.endedAt ?? (Date.parse(payload.date) || Date.now())
+      finishAssistant(assistant, status, endedAt, payload.usage, payload)
+    }
   }
   return true
 }

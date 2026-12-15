@@ -1,5 +1,6 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell, Tray, Menu, nativeImage, Notification } from 'electron'
 import fs from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { SessionProcessManager, canonicalWorkspace } from './desktop/session-manager.js'
@@ -33,17 +34,30 @@ let tray
 let quitting = false
 let pendingFocus = null
 const draftFlushWaiters = new Map()
+// Bypass 只在本次应用运行中生效，不能从快照或历史记录自动开启。
+const restoredPermissionMode = mode => mode === 'bypassPermissions' ? 'default' : mode
 const manager = new SessionProcessManager({
-  loadHistory: async session =>
-    ({ ...await loadDesktopSession(session.workspace, session.id), model: readDesktopConnection(session.workspace).model }),
+  loadHistory: async session => {
+    const history = await loadDesktopSession(session.workspace, session.id)
+    return {
+      ...history,
+      permissionMode: restoredPermissionMode(history.permissionMode),
+      model: readDesktopConnection(session.workspace).model
+    }
+  },
   onChange: (session, event) => {
     if (['submitted', 'status', 'done', 'cancelled', 'error', 'exit', 'session_active', 'permission_mode'].includes(event.type)) {
-      try { repository?.checkpoint([...manager.sessions.values()]) }
-      catch (error) { manager.emit(session, { type: 'storage_error', message: `会话状态保存失败：${error.message}` }) }
+      repository?.checkpoint([...manager.sessions.values()]).catch(error => {
+        manager.emit(session, { type: 'storage_error', message: `会话状态保存失败：${error.message}` })
+      })
     }
-    if (tray) {
-      const running = [...manager.sessions.values()].filter(item => ['starting', 'running', 'waiting'].includes(item.status)).length
-      const waiting = [...manager.sessions.values()].filter(item => item.status === 'waiting').length
+    if (tray && ['status', 'done', 'cancelled', 'error', 'exit'].includes(event.type)) {
+      let running = 0
+      let waiting = 0
+      for (const item of manager.sessions.values()) {
+        if (item.status === 'waiting') waiting++
+        if (item.status === 'starting' || item.status === 'running' || item.status === 'waiting') running++
+      }
       tray.setToolTip(`Efrex · ${running} 个任务${waiting ? ` · ${waiting} 个待处理` : ''}`)
     }
     if (['permission_request', 'question_request', 'done'].includes(event.type)) {
@@ -84,11 +98,11 @@ const exitApplication = async () => {
     draftFlushWaiters.set(id, () => { clearTimeout(timer); draftFlushWaiters.delete(id); resolve() })
     win.webContents.send('agent:flush-drafts')
   })))
-  try { repository?.checkpoint([...manager.sessions.values()]) } catch (error) { console.error('Session checkpoint failed:', error.message) }
+  try { await repository?.checkpoint([...manager.sessions.values()]) } catch (error) { console.error('Session checkpoint failed:', error.message) }
   try { await manager.shutdown() }
   finally {
     try {
-      repository?.checkpoint([...manager.sessions.values()])
+      await repository?.checkpoint([...manager.sessions.values()])
       repository?.collectAssets()
     } catch (error) { console.error('Session persistence failed:', error.message) }
     app.quit()
@@ -197,19 +211,18 @@ else {
     if (process.platform === 'win32') app.setAppUserModelId('com.efrex.code')
     loadRememberedWorkspaces()
     repository = new SessionRepository(path.join(app.getPath('userData'), 'session-state'))
-    const drafts = repository.recoverDrafts()//恢复草稿
+    repository.drafts = repository.recoverDrafts({ decode: false })
     for (const saved of repository.sessions) {
       try {
         const session = manager.create(saved.workspace, saved.id, saved.persisted)
-        Object.assign(session, { title: saved.title, date: saved.date, permissionMode: saved.permissionMode || 'default' })
+        Object.assign(session, { title: saved.title, date: saved.date, permissionMode: restoredPermissionMode(saved.permissionMode) || 'default' })
         if (['queued', 'starting', 'running', 'waiting'].includes(saved.status)) {
           session.status = 'interrupted'
           session.error = '上次任务已中断，可继续发送'
         }
       } catch { /* A removed workspace remains available through disk history if restored. */ }
     }
-    for (const [key, draft] of Object.entries(drafts)) repository.drafts[key] = repository.encodeDraft(draft)
-    repository.checkpoint([...manager.sessions.values()])
+    repository.checkpoint([...manager.sessions.values()]).catch(error => console.error('Session recovery failed:', error.message))
     tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'desktop', 'tray.png')))
     tray.setToolTip('Efrex')
     tray.setContextMenu(Menu.buildFromTemplate([
@@ -270,14 +283,14 @@ const targetSession = (event, payload) => {
   authorizeWorkspace(event.sender.id, session.workspace)
   return session
 }
-ipcMain.handle('agent:create', (event, payload = {}) => {
+ipcMain.handle('agent:create', async (event, payload = {}) => {
   if (quitting) throw new Error('应用正在退出')
   const workspace = authorizeWorkspace(event.sender.id, payload.workspace)
   const session = manager.openDraft(workspace, key => {
     const draft = repository.drafts[key]
     return !!(draft?.text || draft?.attachments?.length)
   })
-  repository.checkpoint([...manager.sessions.values()])
+  await repository.checkpoint([...manager.sessions.values()])
   return structuredClone(session)
 })
 ipcMain.handle('agent:load', async (event, payload) => {
@@ -292,7 +305,7 @@ ipcMain.handle('agent:branch', async (event, payload) => {
   const metadata = await createDesktopBranch(source.workspace, source.id, payload.assistantUuid)
   const session = manager.registerHistory(metadata)
   historySessions.get(event.sender.id)?.set(session.sessionKey, session.workspace)
-  repository.checkpoint([...manager.sessions.values()])
+  await repository.checkpoint([...manager.sessions.values()])
   return structuredClone(session)
 })
 ipcMain.handle('agent:warmup', (event, payload) => {
@@ -300,17 +313,17 @@ ipcMain.handle('agent:warmup', (event, payload) => {
   return manager.warmup(session.sessionKey)
 })
 ipcMain.handle('agent:snapshot', () => (
-  { sessions: manager.snapshot(), focus: pendingFocus || (repository.selectedKey === 'home' || manager.sessions.has(repository.selectedKey) ? repository.selectedKey : null), drafts: repository.snapshotDrafts() }
+  { sessions: manager.snapshot({ lazy: true }), focus: pendingFocus || (repository.selectedKey === 'home' || manager.sessions.has(repository.selectedKey) ? repository.selectedKey : null), drafts: repository.snapshotDrafts() }
 ))
 ipcMain.handle('agent:selection', (event, payload) => {
   if (payload?.sessionKey !== 'home') targetSession(event, payload)
-  repository.saveSelection(payload.sessionKey, [...manager.sessions.values()])
+  return repository.saveSelection(payload.sessionKey, [...manager.sessions.values()])
 })
 ipcMain.handle('agent:focus-ack', () => { pendingFocus = null })
 ipcMain.handle('agent:drafts-flushed', event => { draftFlushWaiters.get(event.sender.id)?.() })
 ipcMain.handle('agent:draft', (event, payload) => {
   if (payload.key !== 'home') targetSession(event, { sessionKey: payload.key })
-  repository.saveDraft(payload.key, payload.draft)
+  return repository.saveDraft(payload.key, payload.draft)
 })
 ipcMain.handle('agent:send', async (event, payload) => {
   if (quitting) throw new Error('应用正在退出')
@@ -349,10 +362,28 @@ ipcMain.handle('agent:permission', (event, payload) => {
   return manager.reply(session.sessionKey, payload.runId, 'permission', { id: payload.id, allowed: payload.allowed })
 })
 const DESKTOP_PERMISSION_MODES = new Set(['default', 'plan', 'acceptEdits', 'bypassPermissions'])
+const bypassRequests = new WeakMap()
 ipcMain.handle('agent:permission-mode', (event, payload) => {
   const session = targetSession(event, payload)
   if (!DESKTOP_PERMISSION_MODES.has(payload.mode)) throw new Error('无效的权限模式')
+  bypassRequests.delete(event.sender)
+  if (payload.mode === session.permissionMode) return
+  if (payload.mode === 'bypassPermissions') {
+    const requestId = randomUUID()
+    bypassRequests.set(event.sender, { requestId, session, mode: session.permissionMode })
+    return { requestId, workspace: session.workspace }
+  }
   return manager.setPermissionMode(session.sessionKey, payload.mode)
+})
+ipcMain.handle('agent:confirm-bypass', (event, payload) => {
+  // 确认仅限发起请求的窗口和会话，取消后旧请求也不能复用。
+  const request = bypassRequests.get(event.sender)
+  if (!request || request.requestId !== payload?.requestId) throw new Error('确认请求已失效')
+  bypassRequests.delete(event.sender)
+  if (payload.allowed !== true || quitting) return
+  const session = targetSession(event, payload)
+  if (request.session !== session || request.mode !== session.permissionMode) throw new Error('会话权限已变更，请重新选择')
+  return manager.setPermissionMode(session.sessionKey, 'bypassPermissions')
 })
 ipcMain.handle('agent:answer', (event, payload) => {
   const session = targetSession(event, payload)

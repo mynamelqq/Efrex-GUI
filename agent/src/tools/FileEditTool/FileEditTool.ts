@@ -354,6 +354,7 @@ export const FileEditTool = buildTool({
       oldString: actualOldString,
       newString: new_string,
       originalFile: originalFileContents,
+      type: fileExists ? 'update' as const : 'create' as const,
       structuredPatch: patch,
       userModified: userModified ?? false,
       replaceAll: replace_all,

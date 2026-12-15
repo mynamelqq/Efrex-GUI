@@ -252,7 +252,7 @@ sequenceDiagram
 5. 创建 runId，记录 pendingSubmission，发出 `submitted`，放入 FIFO 队列并启动 `drain()`。
 6. 立即返回接受结果。
 
-`drain()` 默认最多保有 4 个 Worker。已有空闲 Worker 可以复用；名额满时优先回收空闲进程；全部忙碌时让队首等待。状态不是 queued 的项会被移除。正在回收的 Worker 退出后才释放名额。
+`drain()` 默认最多保有 6 个 Worker。已有空闲 Worker 可以复用；名额满时优先回收空闲进程；全部忙碌时让队首等待。状态不是 queued 的项会被移除。正在回收的 Worker 退出后才释放名额。
 
 `launch()` 等待 ready，首次使用时 initialize（已有持久化历史则 resume），下发权限模式，再进入 running 并发 send。每个 await 后检查 runId 和状态，避免取消后的旧启动流程继续发送。
 

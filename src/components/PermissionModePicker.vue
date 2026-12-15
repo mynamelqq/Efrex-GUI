@@ -5,7 +5,7 @@
       class="permission-pill"
       :class="[`is-${currentOption.tone}`, { 'is-open': open }]"
       :disabled="disabled"
-      :title="`${currentOption.title} · Shift+Tab`"
+      :title="`${currentOption.title} · 输入框内 Shift+Tab`"
       aria-haspopup="menu"
       :aria-expanded="open"
       @click="toggle"
@@ -17,7 +17,7 @@
       <div v-if="open" class="permission-menu" role="menu" aria-label="权限模式">
         <div class="permission-menu-header">
           <span class="permission-menu-title">权限模式</span>
-          <span class="permission-menu-shortcut">Shift+Tab</span>
+          <span class="permission-menu-shortcut">输入框内 Shift+Tab</span>
         </div>
 
         <div class="permission-menu-list">
@@ -26,6 +26,7 @@
             :key="option.mode"
             type="button"
             role="menuitemradio"
+            :disabled="disabled"
             class="permission-menu-item"
             :class="[`is-${option.tone}`, { 'is-active': option.mode === currentOption.mode }]"
             :aria-checked="option.mode === currentOption.mode"
@@ -105,6 +106,7 @@ const toggle = () => {
 }
 
 const selectMode = mode => {
+  if (props.disabled) return
   open.value = false
   if (mode !== props.modelValue) emit('update:modelValue', mode)
 }

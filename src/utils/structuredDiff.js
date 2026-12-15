@@ -259,7 +259,7 @@ export function buildContextRows(lines, startLine, endLine, filePath = '', keyPr
  * (plus leading/trailing gaps when line numbers or finalContent indicate omitted context).
  */
 export function buildDiffBlocks(hunks = [], filePath = '', finalContent = null) {
-  const sourceLines = splitContentLines(finalContent)
+  const sourceLines = Array.isArray(finalContent) ? finalContent : splitContentLines(finalContent)
   const canExpand = Array.isArray(sourceLines)
   const renderedHunks = (hunks || [])
     .map((hunk, index) => {
@@ -331,4 +331,20 @@ export function buildDiffBlocks(hunks = [], filePath = '', finalContent = null) 
   }
 
   return blocks
+}
+
+// 摘要和文件标题无需代码高亮。首次展开或搜索时才构建行，复用同一次分行结果。
+export function createDiffView(file) {
+  let sourceLines
+  let blocks
+  return {
+    get sourceLines() {
+      if (sourceLines === undefined) sourceLines = splitContentLines(file.finalContent)
+      return sourceLines
+    },
+    get blocks() {
+      blocks ??= buildDiffBlocks(file.hunks, file.filePath, this.sourceLines)
+      return blocks
+    }
+  }
 }

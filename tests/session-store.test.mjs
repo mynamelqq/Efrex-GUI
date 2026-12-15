@@ -5,6 +5,70 @@ import { useSessionStore } from '../src/composables/useSessionStore.js'
 import { createSessionState } from '../src/session-state.js'
 import { nextTick } from 'vue'
 
+test('permission changes stay pending until confirmed and failures stay with the initiating session', async () => {
+  const scope = effectScope()
+  let rejectChange
+  let calls = 0
+  const store = scope.run(() => useSessionStore({
+    snapshot: async () => ({
+      sessions: ['a', 'b'].map(id => ({ ...createSessionState({ sessionKey: id, id }), loaded: true })),
+      drafts: {}
+    }),
+    setPermissionMode: () => {
+      calls++
+      return new Promise((resolve, reject) => { rejectChange = reject })
+    }
+  }))
+  try {
+    await store.initialize()
+    await store.select({ sessionKey: 'a' })
+    const first = store.current.value
+    const pending = store.setPermissionMode('plan')
+    assert.equal(first.permissionMode, 'default')
+    assert.equal(store.changingPermissionMode.value, true)
+    await store.setPermissionMode('acceptEdits')
+    assert.equal(calls, 1)
+    await store.select({ sessionKey: 'b' })
+    assert.equal(store.changingPermissionMode.value, false)
+    store.onEvent({ sessionKey: 'b', seq: 1, event: { type: 'permission_mode', mode: 'plan' } })
+    rejectChange(new Error('worker failed'))
+    await pending
+    assert.equal(store.current.value.permissionMode, 'plan')
+    assert.equal(store.current.value.error, '')
+    assert.equal(first.permissionMode, 'default')
+    assert.match(first.error, /worker failed/)
+    await store.select(first)
+    assert.equal(store.changingPermissionMode.value, false)
+  } finally { scope.stop() }
+})
+
+test('switching sessions cancels Bypass and ignores a late confirmation', async () => {
+  const scope = effectScope()
+  const decisions = []
+  const store = scope.run(() => useSessionStore({
+    snapshot: async () => ({
+      sessions: ['a', 'b'].map(id => ({ ...createSessionState({ sessionKey: id, id }), loaded: true })),
+      drafts: {}
+    }),
+    setPermissionMode: async () => ({ requestId: 'token', workspace: 'project' }),
+    confirmBypass: async decision => decisions.push(decision)
+  }))
+  try {
+    await store.initialize()
+    await store.select({ sessionKey: 'a' })
+    const pending = store.setPermissionMode('bypassPermissions')
+    await nextTick()
+    assert.equal(store.bypassRequest.value.workspace, 'project')
+    await store.select({ sessionKey: 'b' })
+    assert.equal(store.bypassRequest.value, null)
+    store.decideBypass(true)
+    await pending
+    assert.deepEqual(decisions, [{ sessionKey: 'a', requestId: 'token', allowed: false }])
+    assert.equal(store.entries.get('a').permissionMode, 'default')
+    assert.equal(store.current.value.permissionMode, 'default')
+  } finally { scope.stop() }
+})
+
 test('image submissions clone reactive attachments before crossing IPC', async () => {
   const scope = effectScope()
   const calls = []

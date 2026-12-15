@@ -113,82 +113,20 @@
                 </div>
               </div>
               <div v-else ref="chatStreamRef" class="chat-column chat-stream">
-                <article v-for="(message, index) in messages" :key="index" class="chat-message" :class="message.role">
-                  <template v-if="message.role === 'assistant'">
-                    <AgentRun
-                      :key="`${activeSessionId}:${message.runStartedAt}`"
-                      v-if="message.status === 'running' || message.steps?.some(step => step.content || step.tools?.length) || message.currentStep?.tools?.length || message.currentStep?.content || (index === lastAssistantIndex && tasks.length)"
-                      :message="message"
-                      :tasks="index === lastAssistantIndex ? tasks : []"
-                    />
-                    <div v-if="message.attachmentLoading" class="attachment-loading">
-                      正在读取附件<span class="loading-dots">···</span>
-                    </div>
-                    <MarkdownMessage v-if="message.content" :text="message.content" />
-                    <ChangedFilesSummary
-                      v-if="message.status !== 'running'"
-                      :message="message"
-                      @view-changes="openChangesPanel"
-                    />
-                    <div v-if="message.status === 'error' && !message.content" class="assistant-status">
-                      本轮执行失败，已保留记录。
-                    </div>
-                    <div v-if="message.status === 'cancelled' && !message.content" class="assistant-status">
-                      已停止
-                    </div>
-                    <MessageActions
-                      v-if="message.status !== 'running' && message.content"
-                      :key="`${selectedKey}-${index}`"
-                      :copied="copiedMessage === message"
-                      :can-branch="!!message.sourceUuid && current.status === 'idle'"
-                      :branching="branchingMessage === message"
-                      @copy="copyMessage(message)"
-                      @branch="branchFromMessage(message)"
-                    />
-                  </template>
-                  <template v-else>
-                    <div v-if="message.images?.length" class="chat-user-images">
-                      <button
-                        v-for="(image, imageIndex) in message.images"
-                        :key="`${index}-img-${imageIndex}`"
-                        type="button"
-                        class="chat-user-image"
-                        :title="image.name || '查看图片'"
-                        :aria-label="`查看图片 ${image.name || ''}`"
-                        @click="openLightbox({ images: message.images, index: imageIndex })"
-                      >
-                        <img :src="image.dataUrl" :alt="image.name || '已发送图片'" />
-                      </button>
-                    </div>
-                    <div v-if="message.content" class="chat-text">{{ message.content }}</div>
-                  </template>
-                  <div
-                    v-if="current.branchOrigin && current.branchOrigin.messageUuid === message.sourceUuid"
-                    class="branch-origin"
-                    role="note"
-                  >
-                    <span class="branch-origin-pill">
-                      <Icon name="flow" />
-                      <span class="branch-origin-label">分支自</span>
-                      <button
-                        v-if="branchOriginTarget"
-                        type="button"
-                        class="branch-origin-title is-link"
-                        :title="`切换到原会话：${branchOriginTarget.title || current.branchOrigin.title}`"
-                        @click="openBranchOrigin"
-                      >
-                        {{ branchOriginTarget.title || current.branchOrigin.title }}
-                      </button>
-                      <span
-                        v-else
-                        class="branch-origin-title is-missing"
-                        :title="`原会话「${current.branchOrigin.title}」已不存在`"
-                      >
-                        {{ current.branchOrigin.title }}
-                      </span>
-                    </span>
-                  </div>
-                </article>
+                <ChatMessageStream
+                  :key="selectedKey"
+                  :viewport="chatMessagesRef"
+                  :follow="autoScrollToBottom"
+                  :session="current"
+                  :copied-message="copiedMessage"
+                  :branching-message="branchingMessage"
+                  :branch-origin-target="branchOriginTarget"
+                  @preview-images="openLightbox"
+                  @view-changes="openChangesPanel"
+                  @copy="copyMessage"
+                  @branch="branchFromMessage"
+                  @open-origin="openBranchOrigin"
+                />
               </div>
             </div>
 
@@ -253,12 +191,13 @@
                     v-model="draft"
                     v-model:attachments="chatAttachments"
                     :model="model"
-                    :permission-mode="permissionMode"
+                    :permission-mode="current.permissionMode"
+                    :permission-disabled="permissionDisabled"
                     :busy="busy"
                     :session-loading="sessionLoading"
                     @send="sendFromChat"
                     @cancel="cancel"
-                    @change-permission-mode="setPermissionMode"
+                    @change-permission-mode="store.setPermissionMode"
                     @open-settings="openSettings"
                     @preview-images="openLightbox"
                   />
@@ -270,6 +209,11 @@
       </main>
     </div>
 
+    <BypassDialog
+      v-if="bypassRequest"
+      :workspace="bypassRequest.workspace"
+      @decide="store.decideBypass"
+    />
     <WorkspaceTrustDialog
       v-if="trustRequest"
       :workspace="trustRequest.workspace"
@@ -299,7 +243,7 @@
         <div v-if="infoModal === 'shortcuts'" class="info-list">
           <div><span>运行任务</span><kbd>Ctrl+Enter</kbd></div>
           <div><span>新任务</span><kbd>Ctrl+N</kbd></div>
-          <div><span>切换权限模式</span><kbd>Shift+Tab</kbd></div>
+          <div><span>输入框内切换权限模式</span><kbd>Shift+Tab</kbd></div>
           <div><span>关闭弹窗或菜单</span><kbd>Esc</kbd></div>
         </div>
         <div v-else class="info-about">
@@ -321,14 +265,12 @@ import WindowBar from './components/WindowBar.vue'
 import HeroSection from './components/HeroSection.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import WorkspaceTrustDialog from './components/WorkspaceTrustDialog.vue'
+import BypassDialog from './components/BypassDialog.vue'
 import { useWorkspaceTrust } from './composables/useWorkspaceTrust.js'
 import ToolPermissionCard from './components/ToolPermissionCard.vue'
-import MarkdownMessage from './components/MarkdownMessage.vue'
-import ChangedFilesSummary from './components/ChangedFilesSummary.vue'
-import AgentRun from './components/AgentRun.vue'
+import ChatMessageStream from './components/ChatMessageStream.vue'
 import ChatComposer from './components/ChatComposer.vue'
 import ChatWorkspace from './components/ChatWorkspace.vue'
-import MessageActions from './components/MessageActions.vue'
 import QueuedMessages from './components/QueuedMessages.vue'
 import ImageLightbox from './components/ImageLightbox.vue'
 import Icon from './components/Icon.vue'
@@ -345,16 +287,13 @@ const navHistory = ref([{ type: 'home' }])
 const navIndex = ref(0)
 const store = useSessionStore(window.agent)
 const { request: trustRequest, saving: trustSaving, error: trustError, decide: decideTrust, ensureTrusted } = useWorkspaceTrust(window.agent)
-const { busy, sessionLoading, selectedKey, current } = store
+const { busy, sessionLoading, selectedKey, current, bypassRequest } = store
 const { panels, currentPanel } = useChatWorkspaces(store)
 const messages = store.slot('messages')
 const showChat = computed(() => !!messages.value.length || sessionLoading.value)
-const tasks = store.slot('tasks')
 const loadingSessionTitle = store.slot('title')
 const error = store.slot('error')
 const model = store.slot('model')
-const PERMISSION_MODE_CYCLE = ['default', 'plan', 'acceptEdits', 'bypassPermissions']
-const permissionMode = store.slot('permissionMode')
 const WORKSPACES_STORAGE_KEY = 'efrex:remembered-workspaces'
 const LAST_WORKSPACE_STORAGE_KEY = 'efrex:last-workspace'
 
@@ -435,6 +374,10 @@ const branchingMessage = ref(null)
 const copiedConversation = ref(false)
 const lightboxImages = ref([])
 const lightboxIndex = ref(0)
+const permissionDisabled = computed(() =>
+  store.changingPermissionMode.value || !!trustRequest.value || settingsOpen.value ||
+  !!infoModal.value || lightboxImages.value.length > 0
+)
 
 const openChangesPanel = payload => {
   chatWorkspaceRef.value?.openChanges(payload)
@@ -461,26 +404,24 @@ const conversationTitle = computed(() => {
   return loadingSessionTitle.value || '任务'
 })
 
-const lastAssistantIndex = computed(() => {
-  for (let i = messages.value.length - 1; i >= 0; i -= 1) {
-    if (messages.value[i]?.role === 'assistant') return i
-  }
-  return -1
-})
-
 let unsubscribe
 let unsubscribeFocus
 let unsubscribeFlush
-let footerObserver
+let historyTimer
+let historyRequest = 0
 
 const refreshHistory = async () => {
+  clearTimeout(historyTimer)
+  const request = ++historyRequest
   try {
-    historySessions.value = await window.agent?.history() || []
+    const history = await window.agent?.history() || []
+    if (request !== historyRequest) return
+    historySessions.value = history
     for (const metadata of historySessions.value) {
       if (metadata.sessionKey && !store.entries.has(metadata.sessionKey)) store.install(createSessionState({ ...metadata, persisted: true }))
     }
   } catch (cause) {
-    error.value = cause.message
+    if (request === historyRequest) error.value = cause.message
   }
 }
 
@@ -492,7 +433,11 @@ const updateScrollButton = () => {
 watch([chatMessagesRef, chatStreamRef], ([viewport, stream], _, onCleanup) => {
   updateScrollButton()
   if (!viewport || !stream || typeof ResizeObserver === 'undefined') return
-  const observer = new ResizeObserver(updateScrollButton)
+  // 仅在布局实际变化时跟随输出，避免每个 token 都强制读取布局。
+  const observer = new ResizeObserver(() => {
+    if (autoScrollToBottom.value && busy.value) viewport.scrollTop = viewport.scrollHeight
+    updateScrollButton()
+  })
   observer.observe(viewport)
   observer.observe(stream)
   onCleanup(() => observer.disconnect())
@@ -507,10 +452,16 @@ const handleMessagesScroll = () => {
   current.value.autoScroll = autoScrollToBottom.value
 }
 
-const scrollToBottom = (force = false) => nextTick(() => {
-  const element = chatMessagesRef.value
-  if (element && (force || autoScrollToBottom.value)) element.scrollTop = element.scrollHeight
-})
+let scrollFrame = 0
+const scrollToBottom = (force = false) => {
+  if (force) autoScrollToBottom.value = true
+  if (scrollFrame || !autoScrollToBottom.value) return
+  scrollFrame = requestAnimationFrame(() => {
+    scrollFrame = 0
+    const element = chatMessagesRef.value
+    if (element && autoScrollToBottom.value) element.scrollTop = element.scrollHeight
+  })
+}
 
 const copyConversation = async () => {
   const text = messages.value
@@ -573,33 +524,8 @@ const branchFromMessage = async message => {
   finally { branchingMessage.value = null }
 }
 
-const setPermissionMode = mode => {
-  if (!PERMISSION_MODE_CYCLE.includes(mode) || mode === permissionMode.value) return
-  permissionMode.value = mode
-  if (current.value.id) void window.agent?.setPermissionMode({ sessionKey: selectedKey.value, mode }).catch(cause => { error.value = cause.message })
-}
-
-const cyclePermissionMode = () => {
-  const index = PERMISSION_MODE_CYCLE.indexOf(permissionMode.value)
-  const nextMode = PERMISSION_MODE_CYCLE[(index + 1) % PERMISSION_MODE_CYCLE.length]
-  setPermissionMode(nextMode)
-}
-
 const handleGlobalKeydown = event => {
-  if (trustRequest.value) return
-  if (
-    event.shiftKey
-    && event.key === 'Tab'
-    && !settingsOpen.value
-    && !infoModal.value
-    && !lightboxImages.value.length
-    && messages.value.length
-    && !sessionLoading.value
-  ) {
-    event.preventDefault()
-    cyclePermissionMode()
-    return
-  }
+  if (trustRequest.value || bypassRequest.value) return
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') {
     event.preventDefault()
     void newChat()
@@ -613,8 +539,11 @@ onMounted(async () => {
   unsubscribe = window.agent?.onEvent(payload => {
     if (payload.sessionKey) {
       store.onEvent(payload)
-      if (payload.sessionKey === selectedKey.value) scrollToBottom()
-      if (payload.event.type === 'done') void refreshHistory()
+      if (payload.sessionKey === selectedKey.value && ['done', 'cancelled', 'error', 'exit'].includes(payload.event.type)) scrollToBottom()
+      if (payload.event.type === 'done') {
+        clearTimeout(historyTimer)
+        historyTimer = setTimeout(refreshHistory, 120)
+      }
       return
     }
     if (payload.workspace !== currentWorkspace.value) return
@@ -658,27 +587,31 @@ onMounted(async () => {
   } catch (cause) { error.value = cause.message }
 })
 
+watch(bypassRequest, async (request, previous) => {
+  if (request || !previous || previous.sessionKey !== selectedKey.value) return
+  await nextTick()
+  chatComposerRef.value?.focus()
+})
+
 watch(selectedKey, async () => {
+  cancelAnimationFrame(scrollFrame)
+  scrollFrame = 0
   closeLightbox()
   autoScrollToBottom.value = current.value.autoScroll
   await nextTick()
   if (chatMessagesRef.value) chatMessagesRef.value.scrollTop = current.value.autoScroll ? chatMessagesRef.value.scrollHeight : current.value.scrollTop
 })
 
-watch(chatFooterRef, el => {
-  footerObserver?.disconnect()
-  footerObserver = null
+watch(chatFooterRef, (el, _, onCleanup) => {
   if (!el || typeof ResizeObserver === 'undefined') return
-  footerObserver = new ResizeObserver(() => {
-    if (autoScrollToBottom.value && chatMessagesRef.value) {
-      chatMessagesRef.value.scrollTop = chatMessagesRef.value.scrollHeight
-    }
-  })
-  footerObserver.observe(el)
+  const observer = new ResizeObserver(() => scrollToBottom())
+  observer.observe(el)
+  onCleanup(() => observer.disconnect())
 })
 
 onBeforeUnmount(() => {
-  footerObserver?.disconnect()
+  clearTimeout(historyTimer)
+  cancelAnimationFrame(scrollFrame)
   window.removeEventListener('keydown', handleGlobalKeydown)
   unsubscribe?.()
   unsubscribeFocus?.()

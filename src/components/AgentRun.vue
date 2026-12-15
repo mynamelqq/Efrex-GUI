@@ -4,23 +4,33 @@
       <TaskListV2 v-if="tasks.length" :tasks="tasks" />
     </Transition>
     <button
+      v-if="hasSteps"
       type="button"
       class="agent-run-toggle"
       :class="{ running: message.status === 'running' }"
-      :aria-expanded="hasSteps ? !!message.thinkingExpanded : undefined"
-      :disabled="!hasSteps"
+      :aria-expanded="!!message.thinkingExpanded"
       @click="toggleExpanded"
     >
-      <AgentActivityIndicator v-if="message.status === 'running'" :active="!!activeRunningSummary" />
-      <span :key="heading" class="run-label" :title="runLabel">{{ heading }}</span>
-      <Icon v-if="hasSteps" name="chevron-right" class="run-chevron" :class="{ expanded: message.thinkingExpanded }" />
+      <span class="run-label" :title="runLabel">{{ heading }}</span>
+      <Icon name="chevron-right" class="run-chevron" :class="{ expanded: message.thinkingExpanded }" />
     </button>
-    <div v-if="hasSteps" class="accordion-panel" :class="{ 'is-open': message.thinkingExpanded }" :aria-hidden="!message.thinkingExpanded">
+    <span
+      v-else
+      class="agent-run-toggle is-static"
+      :class="{ running: message.status === 'running' }"
+    >
+      <span class="run-label" :title="runLabel">{{ heading }}</span>
+    </span>
+    <div v-if="hasSteps" class="accordion-panel" :class="{ 'is-open': message.thinkingExpanded }" :aria-hidden="!message.thinkingExpanded" :inert="!message.thinkingExpanded">
       <div class="accordion-inner">
         <div class="agent-run-details">
           <div v-for="(step, index) in visibleSteps" :key="index" class="agent-step">
-            <MarkdownMessage v-if="step.content" :text="step.content" class="agent-step-text" />
-            <ToolActivityGroup v-if="step.tools?.length" :tools="step.tools" />
+            <MarkdownMessage v-if="step.content" :text="step.content" :streaming="step === message.currentStep" class="agent-step-text" />
+            <ToolActivityGroup
+              v-if="step.tools?.length"
+              :tools="step.tools"
+              @preview-image="previewImage"
+            />
           </div>
         </div>
       </div>
@@ -30,7 +40,6 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import AgentActivityIndicator from './AgentActivityIndicator.vue'
 import Icon from './Icon.vue'
 import MarkdownMessage from './MarkdownMessage.vue'
 import TaskListV2 from '../../agent/src/components/TaskListV2.vue'
@@ -40,6 +49,7 @@ import { buildToolActivitySummary } from '../utils/toolActivitySummary.js'
 const IDLE_FALLBACK_HOLD_MS = 800
 const TOOL_LABEL_INTERVAL_MS = 300
 
+const emit = defineEmits(['preview-images'])
 const props = defineProps({
   message: { type: Object, required: true },
   tasks: { type: Array, default: () => [] }
@@ -95,9 +105,9 @@ const runLabel = computed(() => {
   if (props.message.status === 'running') {
     return displayedTool.value || fallbackRunningLabel.value
   }
-  const { runStartedAt, runEndedAt } = props.message
-  if (runStartedAt != null && runEndedAt != null && runEndedAt >= runStartedAt) {
-    return formatDuration(runEndedAt - runStartedAt)
+  const { durationMs, durationEstimated } = props.message
+  if (Number.isFinite(durationMs) && durationMs >= 0) {
+    return (durationEstimated ? '约' : '') + formatDuration(durationMs)
   }
   return '执行过程'
 })
@@ -110,6 +120,12 @@ const visibleSteps = computed(() => {
     : steps
 })
 const hasSteps = computed(() => visibleSteps.value.length > 0)
+const previewImage = image => {
+  const images = visibleSteps.value.flatMap(step =>
+    (step.tools || []).map(tool => tool.image).filter(Boolean)
+  )
+  emit('preview-images', { images, index: images.indexOf(image) })
+}
 // 展开后命令已在步骤中展示，标题保持简短，避免重复和跳动。
 const heading = computed(() => {
   if (props.message.status === 'running' && props.message.thinkingExpanded && hasSteps.value) {

@@ -14,6 +14,7 @@
     "agent:install": "cd agent && bun install --frozen-lockfile",
     "agent:compile": "cd agent && bun build ./desktop/worker.ts --compile --format=esm --bytecode --minify --keep-names --sourcemap --outfile ./dist/package/desktop-worker.exe",
     "benchmark:worker": "node tests/worker-startup-benchmark.mjs",
+    "benchmark:desktop": "npm run agent:host && node tests/desktop-performance.mjs",
     "agent:test": "npm run agent:host && cd agent && bun test --timeout 15000 desktop",
     "test:host": "npm run agent:host && node --test tests/host-api.test.mjs",
     "prestart": "cd agent && bun install --frozen-lockfile",
@@ -22,6 +23,7 @@
     "package:portable": "npm run package:dir && powershell -NoProfile -ExecutionPolicy Bypass -File package-portable.ps1",
     "package:win": "npm run agent:install && npm run build && npm run agent:compile && electron-builder --win --x64 --config.directories.output=release/installer",
     "test:workspaces": "node --test tests/workspace-*.test.mjs",
+    "test:performance": "npm run agent:host && node --test tests/desktop-performance.test.mjs",
     "test:workspace-ui": "npm run build && electron tests/electron-workspace.mjs",
     "test:sessions": "node --test tests/session-*.test.mjs",
     "test:electron": "npm run build && node tests/electron-session-runner.mjs"
@@ -62,6 +64,7 @@
     "cross-env": "^10.1.0",
     "electron": "^42.1.0",
     "electron-builder": "^26.18.0",
+    "material-icon-theme": "^5.41.0",
     "vite": "^8.0.13",
     "vue": "^3.5.34"
   },

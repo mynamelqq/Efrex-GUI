@@ -80,7 +80,7 @@ const preview = item => item.payload.text || item.rawDraft.attachments.map(attac
   min-width: 0;
   overflow: hidden;
   color: #60605c;
-  font-size: 13px;
+  font-size: var(--font-size-ui);
   text-overflow: ellipsis;
   white-space: nowrap;
 }

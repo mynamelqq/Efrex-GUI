@@ -43,7 +43,7 @@ onMounted(() => dialog.value.showModal())
 
 .workspace-trust-dialog p {
   margin: 0 0 20px;
-  font-size: 13px;
+  font-size: var(--font-size-ui);
   line-height: 1.7;
   color: #787774;
 }

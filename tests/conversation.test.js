@@ -2,6 +2,23 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { applyAgentEvent, createAssistant, finishAssistant, restoreConversation } from '../src/conversation.js'
 
+test('Read exposes the same image for live results and serialized history', () => {
+  const assistant = createAssistant()
+  const input = { file_path: 'C:/demo/photo.webp' }
+  const file = { type: 'image/webp', base64: 'YWJj' }
+  const content = [{ type: 'image', source: { type: 'base64', media_type: file.type, data: file.base64 } }]
+  applyAgentEvent(assistant, { type: 'tool_call', toolCallId: 'r', toolName: 'Read', args: input })
+  applyAgentEvent(assistant, {
+    type: 'user', toolUseResult: { type: 'image', file },
+    message: { content: [{ type: 'tool_result', tool_use_id: 'r', content }] }
+  })
+  const tool = assistant.currentStep.tools[0]
+  assert.deepEqual(tool.image, { name: 'photo.webp', mediaType: file.type, dataUrl: 'data:image/webp;base64,YWJj' })
+  assert.equal(tool.result, '')
+  const [restored] = restoreConversation([{ role: 'tool', name: 'Read', input, result: JSON.stringify(content) }])
+  assert.deepEqual(restored.steps[0].tools[0].image, tool.image)
+})
+
 test('streaming turn keeps reasoning, steps, tools and final text together', () => {
   const assistant = createAssistant(1000)
   applyAgentEvent(assistant, { type: 'attachment_loading' }, 1001)

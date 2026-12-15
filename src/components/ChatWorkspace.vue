@@ -83,7 +83,8 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, provide, ref, watch } from 'vue'
+import { workspaceLinkPath } from '../utils/workspace.js'
 import Icon from './Icon.vue'
 import ChatSideTabs from './ChatSideTabs.vue'
 
@@ -196,6 +197,19 @@ const openChanges = payload => {
   tabRefs.get(props.state)?.openChanges(payload)
   open.value = true
 }
+
+const resolveFile = href => {
+  const panel = props.panels.find(panel => panel.state === props.state)
+  return workspaceLinkPath(href, panel?.session.workspace)
+}
+
+provide('resolveWorkspaceFile', resolveFile)
+provide('previewWorkspaceFile', href => {
+  const path = resolveFile(href)
+  if (!path) return
+  tabRefs.get(props.state)?.openFile(path)
+  open.value = true
+})
 
 defineExpose({ openChanges })
 </script>

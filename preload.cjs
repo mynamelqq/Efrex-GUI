@@ -67,6 +67,7 @@ contextBridge.exposeInMainWorld('agent', {
   history: () => ipcRenderer.invoke('agent:history'),
   permission: value => ipcRenderer.invoke('agent:permission', value),
   setPermissionMode: payload => ipcRenderer.invoke('agent:permission-mode', payload),
+  confirmBypass: payload => ipcRenderer.invoke('agent:confirm-bypass', payload),
   answer: value => ipcRenderer.invoke('agent:answer', value),
   readSettings: payload => ipcRenderer.invoke('agent:settings:read', payload),
   saveSettings: payload => ipcRenderer.invoke('agent:settings:save', payload),

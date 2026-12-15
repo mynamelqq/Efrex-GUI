@@ -106,7 +106,7 @@ const aggregated = computed(() => computeAggregatedFileDiff(props.tools, props.f
 const stats = computed(() => aggregated.value.stats)
 
 const metaText = computed(() => {
-  const countLabel = `${props.tools.length} 次编辑`
+  const countLabel = aggregated.value.deleted ? '已删除' : `${props.tools.length} 次编辑`
   return pathParts.value.dirPath ? `${pathParts.value.dirPath} · ${countLabel}` : countLabel
 })
 
@@ -234,7 +234,7 @@ const copyFinalContent = async () => {
   margin-top: 8px;
   padding: 4px 6px;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
   border: 1px solid rgba(15, 23, 42, 0.06);
   border-radius: 8px;
   background: #ffffff;

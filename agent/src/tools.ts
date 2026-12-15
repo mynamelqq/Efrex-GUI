@@ -7,6 +7,7 @@ import { PowerShellTool } from './tools/PowerShellTool/PowerShellTool'
 import { BashTool } from './tools/BashTool/BashTool'
 import { FileWriteTool } from './tools/FileWriteTool/FileWriteTool'
 import { FileEditTool } from './tools/FileEditTool/FileEditTool'
+import { FileDeleteTool } from './tools/FileDeleteTool/FileDeleteTool'
 import { isEnvTruthy } from './utils/envUtils'
 import { TaskCreateTool } from 'src/tools/TaskCreateTool/TaskCreateTool.js'
 import { TaskGetTool } from 'src/tools/TaskGetTool/TaskGetTool.js'
@@ -22,7 +23,7 @@ export function getAllBaseTools():Tools{
         // BashTool,
         PowerShellTool,
         GlobTool,GrepTool,
-        FileEditTool,FileReadTool,FileWriteTool,
+        FileEditTool, FileReadTool, FileWriteTool, FileDeleteTool,
         // WebSearchTool,WebScrapeTool,
 
       AskUserQuestionTool,

@@ -38,6 +38,8 @@ test('desktop resume replays the persisted tool preview across turns', async () 
     parentUuid = uuid
   }
   append('user', 'Read the file')
+  entries.push({ type: 'turn_duration', isMeta: true, sessionId, userMessageUuid: parentUuid,
+    runId: 'timing-only-marker', startedAt: 1000, endedAt: 3500, durationMs: 2500, status: 'done' })
   append('assistant', [{ type: 'tool_use', id: toolUseId, name: 'Read', input: { file_path: path.join(workspace, 'example.txt') } }])
   append('user', [{ type: 'tool_result', tool_use_id: toolUseId, content: 'original output\n'.repeat(20000) }])
   entries.push({ type: 'content-replacement', sessionId, replacements: [{ kind: 'tool-result', toolUseId, replacement: preview }] })
@@ -56,6 +58,7 @@ test('desktop resume replays the persisted tool preview across turns', async () 
     }
     expect(requests).toHaveLength(2)
     for (const request of requests) {
+      expect(JSON.stringify(request.messages)).not.toMatch(/turn_duration|timing-only-marker|desktopRunId/)
       expect(request.messages.find((message: any) => message.role === 'tool' && message.tool_call_id === toolUseId)?.content).toBe(preview)
     }
   } finally {

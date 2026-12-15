@@ -11,9 +11,11 @@
       v-model="draft"
       rows="2"
       aria-label="输入后续指令"
+      aria-keyshortcuts="Shift+Tab Control+Enter"
       placeholder="输入后续指令，Ctrl+Enter 运行"
       @paste="onPaste"
       @keydown.ctrl.enter.prevent="submit"
+      @keydown.shift.tab.exact="cyclePermissionMode"
     ></textarea>
     <div class="chat-compose-toolbar">
       <div class="chat-compose-tools">
@@ -29,7 +31,7 @@
         </button>
         <PermissionModePicker
           :model-value="permissionMode"
-          :disabled="sessionLoading"
+          :disabled="sessionLoading || permissionDisabled"
           @update:model-value="$emit('change-permission-mode', $event)"
         />
       </div>
@@ -75,6 +77,7 @@ const props = defineProps({
   attachments: { type: Array, default: () => [] },
   model: { type: String, default: '' },
   permissionMode: { type: String, default: 'default' },
+  permissionDisabled: Boolean,
   busy: Boolean,
   sessionLoading: Boolean
 })
@@ -93,6 +96,17 @@ const textareaRef = ref(null)
 defineExpose({ focus: () => textareaRef.value?.focus() })
 const disabled = computed(() => props.sessionLoading)
 const hasInput = computed(() => !!props.modelValue.trim() || props.attachments.length > 0)
+
+const shortcutModes = ['default', 'plan', 'acceptEdits']
+const cyclePermissionMode = event => {
+  if (disabled.value || event.defaultPrevented || event.isComposing) return
+  if (props.permissionDisabled) return
+  event.preventDefault()
+  if (event.repeat) return
+  // 从 Bypass 按快捷键时回到 Default，进入 Bypass 必须手动选择。
+  const next = (shortcutModes.indexOf(props.permissionMode) + 1) % shortcutModes.length
+  emit('change-permission-mode', shortcutModes[next])
+}
 
 const draft = computed({
   get: () => props.modelValue,

@@ -1,6 +1,13 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
+import { setImmediate } from 'node:timers/promises'
+
+async function replaceFile(file, data) {
+  const temporary = `${file}.tmp`
+  await fs.promises.writeFile(temporary, data)
+  await fs.promises.rename(temporary, file)
+}
 
 // 只缓存应用内部的图片；外部文件路径只记录引用，恢复时要求用户重新授权。
 export class SessionRepository {
@@ -11,6 +18,10 @@ export class SessionRepository {
     this.drafts = {}
     this.sessions = []
     this.selectedKey = null
+    this.pendingAssets = new Map()
+    this.pendingDrafts = new WeakMap()
+    this.batch = null
+    this.writing = Promise.resolve()
     fs.mkdirSync(this.assets, { recursive: true })
     try {
       const saved = JSON.parse(fs.readFileSync(this.file, 'utf8'))
@@ -22,7 +33,7 @@ export class SessionRepository {
     } catch { /* First launch or an unreadable previous snapshot. */ }
   }
 
-  encodeDraft(draft) {//加密
+  encodeDraft(draft) {
     return {
       text: String(draft.text || '').slice(0, 100000), revision: draft.revision || 0,
       attachments: (draft.attachments || []).map(item => {
@@ -37,8 +48,7 @@ export class SessionRepository {
           if (typeof data !== 'string' || data.length > 28 * 1024 * 1024) throw new Error('草稿图片过大')
           const bytes = Buffer.from(data, 'base64')
           const assetId = createHash('sha256').update(bytes).digest('hex')
-          const file = path.join(this.assets, assetId)
-          if (!fs.existsSync(file)) fs.writeFileSync(file, bytes)
+          if (!this.pendingAssets.has(assetId)) this.pendingAssets.set(assetId, bytes)
           saved.assetId = assetId
         }
         return saved
@@ -46,27 +56,39 @@ export class SessionRepository {
     }
   }
 
-  decodeDraft(draft) {//解密
+  decodeDraft(draft) {
     return {
       ...draft,
       attachments: (draft.attachments || []).map(item => {
         if (!item.assetId || !/^[a-f0-9]{64}$/.test(item.assetId)) return { ...item, needsReauthorize: !!item.path }
         try {//读图片
-          const base64 = fs.readFileSync(path.join(this.assets, item.assetId)).toString('base64')
+          const bytes = this.pendingAssets.get(item.assetId) || fs.readFileSync(path.join(this.assets, item.assetId))
+          const base64 = bytes.toString('base64')
           return { ...item, base64, dataUrl: `data:${item.mediaType || 'image/png'};base64,${base64}` }
         } catch { return { ...item, missing: true } }
       })
     }
   }
 
-  saveDraft(key, draft) {
+  async saveDraft(key, draft) {
     // 拒绝较旧的异步保存结果，避免它覆盖用户刚输入的新草稿。
     if ((this.drafts[key]?.revision || 0) > (draft.revision || 0)) return
-    this.drafts[key] = this.encodeDraft(draft)//先加密对应草稿更新草稿数组，再刷判新到磁盘，避免退出时丢失草稿。
-    this.flush()
+    const saved = this.encodeDraft(draft)
+    this.drafts[key] = saved
+    await this.flush()
+    return saved.attachments
   }
 
-  checkpoint(sessions) {//保留检查点
+  pendingDraft(session) {
+    const submission = session.pendingSubmission
+    if (!submission || !['queued', 'starting'].includes(session.status)) return null
+    if (!this.pendingDrafts.has(submission)) {
+      this.pendingDrafts.set(submission, this.encodeDraft(submission.rawDraft || { text: submission.text, attachments: [] }))
+    }
+    return this.pendingDrafts.get(submission)
+  }
+
+  async checkpoint(sessions) {
     // 退出时记录会话元数据；排队或启动中的提交另存为草稿，重启后由用户决定是否继续。
     this.sessions = sessions.map(session => ({
       id: session.id,
@@ -77,23 +99,22 @@ export class SessionRepository {
       persisted: session.persisted,
       status: session.status,
       permissionMode: session.permissionMode,
-      pending: ['queued', 'starting'].includes(session.status) && session.pendingSubmission
-        ? this.encodeDraft(session.pendingSubmission.rawDraft || { text: session.pendingSubmission.text, attachments: [] }) : null
+      pending: this.pendingDraft(session)
     }))
-    this.flush()
+    return this.flush()
   }
 
   saveSelection(key, sessions) {
     this.selectedKey = key
     // 历史会话可能刚被打开；一并保存索引，确保重启时能找到该选择。
-    this.checkpoint(sessions)
+    return this.checkpoint(sessions)
   }
 
-  recoverDrafts() {//开机重启后恢复会话间的草稿
-    const result = Object.fromEntries(Object.entries(this.drafts).map(([key, value]) => [key, this.decodeDraft(value)]))
+  recoverDrafts({ decode = true } = {}) {
+    const result = { ...this.drafts }
     for (const session of this.sessions) {
       if (!session.pending) continue
-      const pending = this.decodeDraft(session.pending)
+      const pending = session.pending
       const current = result[session.sessionKey]
       // 把退出时尚未执行的提交并回草稿；重复快照只恢复一次。
       // If the process died before the renderer cleared its submitted snapshot,
@@ -103,18 +124,39 @@ export class SessionRepository {
         ? { ...current, text: [pending.text, current.text].filter(Boolean).join('\n'), attachments: [...pending.attachments, ...current.attachments] }
         : pending
     }
-    return result
+    return decode ? this.snapshotDrafts(result) : result
   }
 
-  snapshotDrafts() {//当前草稿快照返回
-    return Object.fromEntries(Object.entries(this.drafts).map(([key, value]) => [key, this.decodeDraft(value)]))
+  snapshotDrafts(drafts = this.drafts) {
+    return Object.fromEntries(Object.entries(drafts).map(([key, value]) => [key, this.decodeDraft(value)]))
   }
 
-  flush() {//写sessions和drafts 全量写入有点慢 有优化空间
-    // 先写临时文件再原子替换，防止退出或崩溃留下半份 JSON。
-    const temporary = `${this.file}.tmp`//后缀.tmp文件
-    fs.writeFileSync(temporary, JSON.stringify({ version: 1, drafts: this.drafts, sessions: this.sessions, selectedKey: this.selectedKey }), 'utf8')//写入，版本为1
-    fs.renameSync(temporary, this.file)
+  flush() {
+    // 同一轮变更共享写入。写盘过程中到达的下一批等待前一批释放临时文件。
+    this.batch ??= this.writeBatch()
+    return this.batch
+  }
+
+  async writeBatch() {
+    await setImmediate()
+    await this.writing
+    this.batch = null
+    const write = this.writeSnapshot()
+    // 当前调用者收到原始异常，后续批次仍可继续。
+    this.writing = write.catch(() => {})
+    return write
+  }
+
+  async writeSnapshot() {
+    const snapshot = JSON.stringify({ version: 1, drafts: this.drafts, sessions: this.sessions, selectedKey: this.selectedKey })
+    // 先提交图片，再发布引用它们的快照。
+    for (const [assetId, bytes] of [...this.pendingAssets]) {
+      const file = path.join(this.assets, assetId)
+      try { await fs.promises.access(file) }
+      catch { await replaceFile(file, bytes) }
+      this.pendingAssets.delete(assetId)
+    }
+    await replaceFile(this.file, snapshot)
   }
 
   collectAssets() {

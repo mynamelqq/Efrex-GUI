@@ -184,6 +184,7 @@
               <span v-if="file.display.displayPath" class="changes-file-dir">{{ file.display.displayPath }}</span>
             </span>
             <span v-if="file.changeType === 'created'" class="changes-file-badge">新建</span>
+            <span v-else-if="file.changeType === 'deleted'">已删除</span>
           </button>
 
           <div class="changes-file-meta">
@@ -213,9 +214,9 @@
         </header>
 
         <div v-if="!isCollapsed(file.key)" class="changes-diff-scroll" :class="{ 'is-wrap': wrapLines }">
-          <table v-if="file.blocks.length" class="changes-diff-table">
+          <table v-if="file.view.blocks.length" class="changes-diff-table">
             <tbody>
-              <template v-for="block in file.blocks" :key="block.key">
+              <template v-for="block in file.view.blocks" :key="block.key">
                 <template v-if="block.type === 'gap'">
                   <tr
                     v-for="row in getGapExpandedRows(file, block, 'top')"
@@ -303,7 +304,7 @@ import {
   formatRelativeFilePath,
   summarizeMessagesFileChanges
 } from '../utils/fileDiffAggregate.js'
-import { buildContextRows, buildDiffBlocks, splitContentLines } from '../utils/structuredDiff.js'
+import { buildContextRows, createDiffView } from '../utils/structuredDiff.js'
 import { applyRangesToHtml } from '../utils/codeHighlight.js'
 
 const EXPAND_STEP = 20
@@ -406,18 +407,21 @@ const resolveExtClass = fileName => {
   return ''
 }
 
-const decoratedFiles = computed(() => (
-  activeSummary.value.files.map(file => {
+const decoratedFiles = computed(previous => {
+  const existing = new Map(previous?.map(file => [file.key, file]))
+  return activeSummary.value.files.map(file => {
     const display = formatRelativeFilePath(file.filePath, props.workspace)
+    const old = existing.get(file.key)
+    const unchanged = old?.isNetDiff && file.isNetDiff && old.filePath === file.filePath &&
+      old.initialContent === file.initialContent && old.finalContent === file.finalContent
     return {
       ...file,
       display,
       extClass: resolveExtClass(display.fileName),
-      sourceLines: splitContentLines(file.finalContent),
-      blocks: buildDiffBlocks(file.hunks, file.filePath, file.finalContent)
+      view: unchanged ? old.view : createDiffView(file)
     }
   })
-))
+})
 
 const allCollapsed = computed(() => (
   decoratedFiles.value.length > 0 && decoratedFiles.value.every(file => isCollapsed(file.key))
@@ -493,22 +497,26 @@ const getGapRemainingCount = (fileKey, block) => {
   return Math.max(0, block.count - state.top - state.bottom)
 }
 
+const gapRows = new WeakMap()
 const getGapExpandedRows = (file, block, side) => {
-  if (!file.sourceLines) return []
   const state = getGapState(file.key, block.key)
+  if (state.all ? side !== 'top' : !state[side]) return []
+  const lines = file.view.sourceLines
+  if (!lines) return []
+  const cached = gapRows.get(block)
+  if (cached?.state === state && cached[side]) return cached[side]
+  const rows = cached?.state === state ? cached : { state }
+  gapRows.set(block, rows)
   if (state.all) {
-    if (side !== 'top') return []
-    return buildContextRows(file.sourceLines, block.startLine, block.endLine, file.filePath, `${block.key}-all`)
-  }
-  if (side === 'top' && state.top > 0) {
+    rows.top = buildContextRows(lines, block.startLine, block.endLine, file.filePath, `${block.key}-all`)
+  } else if (side === 'top') {
     const end = Math.min(block.endLine, block.startLine + state.top - 1)
-    return buildContextRows(file.sourceLines, block.startLine, end, file.filePath, `${block.key}-top`)
-  }
-  if (side === 'bottom' && state.bottom > 0) {
+    rows.top = buildContextRows(lines, block.startLine, end, file.filePath, `${block.key}-top`)
+  } else {
     const start = Math.max(block.startLine, block.endLine - state.bottom + 1)
-    return buildContextRows(file.sourceLines, start, block.endLine, file.filePath, `${block.key}-bot`)
+    rows.bottom = buildContextRows(lines, start, block.endLine, file.filePath, `${block.key}-bot`)
   }
-  return []
+  return rows[side]
 }
 
 const searchState = computed(() => {
@@ -543,7 +551,7 @@ const searchState = computed(() => {
   }
 
   for (const file of decoratedFiles.value) {
-    for (const block of file.blocks) {
+    for (const block of file.view.blocks) {
       if (block.type === 'gap') {
         for (const row of getGapExpandedRows(file, block, 'top')) scanRow(file.key, row)
         for (const row of getGapExpandedRows(file, block, 'bottom')) scanRow(file.key, row)
@@ -993,7 +1001,7 @@ onBeforeUnmount(() => {
   border: 0;
   background: transparent;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--font-size-ui);
 }
 
 .changes-filter-input::placeholder {
@@ -1060,7 +1068,7 @@ onBeforeUnmount(() => {
   min-height: 180px;
   padding: 24px;
   color: var(--soft);
-  font-size: 13px;
+  font-size: var(--font-size-ui);
 }
 
 .changes-empty p {
@@ -1147,7 +1155,7 @@ onBeforeUnmount(() => {
   min-width: 0;
   gap: 8px;
   overflow: hidden;
-  font-size: 13px;
+  font-size: var(--font-size-ui);
   white-space: nowrap;
 }
 
@@ -1261,7 +1269,7 @@ onBeforeUnmount(() => {
   width: 1%;
   min-width: 44px;
   padding: 0 12px 0 10px;
-  color: #9ca3af;
+  color: var(--soft);
   text-align: right;
   vertical-align: top;
   white-space: nowrap;

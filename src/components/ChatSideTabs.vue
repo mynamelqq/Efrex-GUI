@@ -167,26 +167,31 @@ const openChanges = (payload = null) => {
     fileKey: payload?.fileKey || '',
     token: ++changesToken
   }
-  const existing = tabs.value.find(tab => tab.type === 'changes')
-  if (existing) {
-    void selectTab(existing.id, true)
-    return
-  }
-  if (tabs.value.length >= maxTabs) {
-    const emptyTab = tabs.value.find(tab => tab.type === 'empty')
-    if (emptyTab) {
-      emptyTab.type = 'changes'
-      emptyTab.title = '变更'
-      void selectTab(emptyTab.id, true)
-    }
-    return
-  }
-  const id = crypto.randomUUID()
-  tabs.value.push({ id, title: '变更', type: 'changes' })
-  void selectTab(id, true)
+  showSingleton('changes')
 }
 
-defineExpose({ openChanges })
+const showSingleton = type => {
+  let tab = tabs.value.find(item => item.type === type)
+  if (!tab) {
+    tab = tabs.value.find(item => item.type === 'empty')
+    if (!tab) {
+      if (tabs.value.length >= maxTabs) return false
+      tab = { id: crypto.randomUUID() }
+      tabs.value.push(tab)
+    }
+    openSingleton(tab, type)
+  }
+  void selectTab(tab.id, true)
+  return true
+}
+
+const openFile = path => {
+  if (!showSingleton('files')) return
+  props.state.files.selectedPath = path
+  props.state.files.treeOpen = false
+}
+
+defineExpose({ openChanges, openFile })
 
 const navigateTabs = (event, index) => {
   const last = tabs.value.length - 1

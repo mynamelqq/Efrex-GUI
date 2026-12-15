@@ -66,6 +66,8 @@ test('desktop agent reads then edits an existing file', async () => {
     const finalHistory = await Promise.race([resumedAgain, Bun.sleep(10000).then(() => { throw new Error('continued history timeout') })])
     expect(finalHistory.messages.filter((message: any) => message.role === 'user').map((message: any) => message.content)).toEqual(['Change before to after', 'Confirm the change'])
     expect(finalHistory.messages.filter((message: any) => message.role === 'tool').length).toBe(2)
+    expect(finalHistory.messages.filter((message: any) => message.role === 'user')
+      .map((message: any) => message.turnTiming.durationMs)).toEqual([result.durationMs, continuation.durationMs])
   } finally {
     await stopAgent(webContents.id)
     server.stop()

@@ -44,10 +44,19 @@ test('Electron bridge starts the core worker and forwards events', async () => {
   try {
     const first = manager.create(process.cwd())
     await manager.send(first.sessionKey, { text: 'Say hello', submissionId: randomUUID() })
-    await waitFor(first.sessionKey, 'done')
+    const completed = await waitFor(first.sessionKey, 'done')
     expect(events.some(event => event.type === 'event' && event.event?.type === 'assistant')).toBe(true)
     expect(first.id).toBe(events.find(event => event.type === 'session_active').id)
     const restored = await loadDesktopSession(first.workspace, first.id)
+    const timing = restored.messages.find(message => message.role === 'user')?.turnTiming
+    expect(timing).toEqual({
+      startedAt: Date.parse(events.find(event => event.type === 'submitted').date),
+      endedAt: completed.endedAt,
+      durationMs: completed.durationMs,
+      status: 'done'
+    })
+    expect(first.messages.at(-1).durationMs).toBe(timing.durationMs)
+    expect(timing.durationMs).toBeGreaterThan(0)
     expect(restored.messages.some((message: any) => message.role === 'assistant' && message.content.includes('Bridge works'))).toBe(true)
     const second = manager.create(configDir)
     await manager.send(second.sessionKey, { text: '/desktop-test abc', attachments: [attachmentPath, imagePath], submissionId: randomUUID() })

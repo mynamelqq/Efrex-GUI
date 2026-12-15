@@ -63,6 +63,7 @@ export const gitDiffSchema = lazySchema(() =>
 const outputSchema = lazySchema(() =>
   z.object({
     filePath: z.string().describe('The file path that was edited'),
+    type: z.enum(['create', 'update']).optional(),
     oldString: z.string().describe('The original string that was replaced'),
     newString: z.string().describe('The new string that replaced it'),
     originalFile: z

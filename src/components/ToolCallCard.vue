@@ -24,7 +24,12 @@
     <div class="accordion-panel" :class="{ 'is-open': tool.expanded }" :aria-hidden="!tool.expanded">
       <div class="accordion-inner">
         <div class="step-tool-details-wrap">
-          <div class="step-tool-details" :class="{ 'is-rich-card': isRichCard }">
+          <MessageImages
+            v-if="tool.image"
+            :images="[tool.image]"
+            @preview-images="$emit('preview-image', tool.image)"
+          />
+          <div v-else class="step-tool-details" :class="{ 'is-rich-card': isRichCard }">
             <button
               v-if="canCopy"
               type="button"
@@ -112,10 +117,12 @@
 import { computed, ref } from 'vue'
 import HighlightedCode from './HighlightedCode.vue'
 import Icon from './Icon.vue'
+import MessageImages from './MessageImages.vue'
 import StructuredDiff from './StructuredDiff.vue'
-import { splitDisplayPath } from '../utils/fileDiffAggregate.js'
+import { getFileToolKind, splitDisplayPath } from '../utils/fileDiffAggregate.js'
 import { countLines, createAddedFilePatch, createReplacePatch, summarizeHunks } from '../utils/structuredDiff.js'
 
+defineEmits(['preview-image'])
 const props = defineProps({ tool: { type: Object, required: true } })
 const copied = ref(false)
 
@@ -139,14 +146,15 @@ const kind = computed(() => {
   const name = props.tool.name || ''
   if (/askuser|question/i.test(name)) return 'question'
   if (/powershell|bash|shell|exec|terminal/i.test(name)) return 'shell'
-  if (/edit/i.test(name)) return 'edit'
-  if (/write/i.test(name)) return 'write'
+  const fileKind = getFileToolKind(props.tool)
+  if (fileKind) return fileKind
   if (/read/i.test(name)) return 'read'
   if (/glob|grep|search|fetch/i.test(name)) return 'search'
   return 'other'
 })
 
-const isDiffTool = computed(() => kind.value === 'write' || kind.value === 'edit')
+const isDiffTool = computed(() => ['write', 'edit'].includes(kind.value)
+  || (kind.value === 'delete' && props.tool.status === 'done' && !!props.tool.toolUseResult?.originalFile))
 const isReplaceAll = computed(() => kind.value === 'edit' && Boolean(parsedInput.value.replace_all || props.tool.toolUseResult?.replaceAll))
 const toolIcon = computed(() => ({ question: 'chat', shell: 'terminal', edit: 'code', write: 'file', read: 'book', search: 'search' })[kind.value] || 'code')
 
@@ -173,6 +181,7 @@ const diffHunks = computed(() => {
   if (Array.isArray(structured?.structuredPatch) && structured.structuredPatch.length > 0) {
     return structured.structuredPatch
   }
+  if (kind.value === 'delete') return createReplacePatch(structured.originalFile, '', filePath.value)
   if (kind.value === 'write') {
     const content = typeof structured?.content === 'string'
       ? structured.content
@@ -303,12 +312,13 @@ const canCopy = computed(() => (
 ))
 
 const rowFileParts = computed(() => {
-  if (!filePath.value || !['read', 'write', 'edit'].includes(kind.value)) return null
+  if (!filePath.value || !['read', 'write', 'edit', 'delete'].includes(kind.value)) return null
   const { fileName, dirPath } = splitDisplayPath(filePath.value)
   if (!fileName) return null
   const running = props.tool.status === 'running'
   const actionMap = {
     read: running ? '正在读取' : '读取',
+    delete: running ? '正在删除' : props.tool.status === 'done' ? '已删除' : '删除',
     write: running ? '正在写入' : '写入',
     edit: running ? '正在编辑' : '编辑'
   }
@@ -398,7 +408,7 @@ const copyResult = async () => {
 .step-tool-action {
   flex: none;
   color: var(--soft);
-  font-size: 13px;
+  font-size: var(--font-size-ui);
 }
 
 .step-tool-filename {
@@ -499,7 +509,7 @@ const copyResult = async () => {
 .tool-question p {
   margin: 10px 0 8px;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--font-size-ui);
   line-height: 1.65;
 }
 
@@ -516,7 +526,7 @@ const copyResult = async () => {
   padding: 4px 10px;
   border-radius: 7px;
   background: #eff0f2;
-  color: #8b919a;
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -645,7 +655,7 @@ const copyResult = async () => {
   margin: 0;
   padding: 0;
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -710,7 +720,7 @@ const copyResult = async () => {
   margin: 8px 0 0;
   padding: 8px 0 0;
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
   border-top: 1px solid rgba(15, 23, 42, 0.06);
   background: transparent;
   color: var(--text-secondary);

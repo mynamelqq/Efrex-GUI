@@ -6,7 +6,7 @@ const cleanMessageText = text => controlTexts.includes(String(text || '').trim()
 export const createAssistant = (now = Date.now()) => ({
   role: 'assistant', content: '', steps: [], currentStep: emptyStep(),
   thinkingExpanded: false, attachmentLoading: false, status: 'running',
-  runStartedAt: now, runEndedAt: null, usage: null
+  runStartedAt: now, runEndedAt: null, durationMs: null, usage: null
 })
 
 const hasStepContent = step => !!(step.reasoning || step.content || step.tools.length)
@@ -40,15 +40,20 @@ export const appendReasoning = (assistant, text, now = Date.now()) => {
 
 export const appendText = (assistant, text) => {
   if (!text) return
-  const content = (assistant.pendingControlText || '') + assistant.content + text
-  if (controlTexts.some(value => value.startsWith(content.trim()))) {
+  assistant.attachmentLoading = false
+  // 一旦前缀已确定是正文，后续增量无需反复 trim 整篇回复。
+  if (assistant.content) {
+    assistant.content += text
+    return
+  }
+  const content = (assistant.pendingControlText || '') + text
+  const prefix = content.trim()
+  if (controlTexts.some(value => value.startsWith(prefix))) {
     assistant.pendingControlText = content
-    assistant.content = ''
   } else {
     assistant.pendingControlText = ''
-    assistant.content = cleanMessageText(content)
+    assistant.content = content
   }
-  assistant.attachmentLoading = false
 }
 
 export const addTool = (assistant, value) => {
@@ -78,12 +83,42 @@ export const findTool = (assistant, id) => {
   return null
 }
 
+const readImage = (tool, result) => {
+  if (tool.status !== 'done' || !/^(Read|FileReadTool)$/i.test(tool.name)) return null
+  const structured = tool.toolUseResult
+  const file = structured?.type === 'image' ? structured.file : null
+  let mediaType = file?.type
+  let data = file?.base64
+  // 旧会话可能只保留了序列化的 tool_result 内容块。
+  if (!data && structured?.type !== 'text') {
+    let blocks = result
+    if (typeof blocks === 'string' && blocks.startsWith('[')) {
+      try { blocks = JSON.parse(blocks) } catch { return null }
+    }
+    if (!Array.isArray(blocks)) return null
+    const image = blocks.find(block => block?.type === 'image' && block.source?.type === 'base64')
+    mediaType = image?.source.media_type
+    data = image?.source.data
+  }
+  if (!/^image\/(png|jpeg|gif|webp)$/.test(mediaType) || typeof data !== 'string' || !data) return null
+  const path = tool.input?.file_path || tool.input?.path || file?.filePath || ''
+  const name = String(path).split(/[\\/]/).pop() || '图片'
+  return { name, mediaType, dataUrl: `data:${mediaType};base64,${data}` }
+}
+
+const assignToolResult = (tool, result, status, toolUseResult) => {
+  tool.status = status
+  if (toolUseResult !== undefined) tool.toolUseResult = toolUseResult
+  tool.image = readImage(tool, result)
+  if (tool.image) tool.expanded = true
+  tool.result = tool.image ? '' : result
+}
+
 export const setToolResult = (assistant, id, result, isError = false, toolUseResult) => {
   const tool = findTool(assistant, id)
   if (!tool) return false
-  tool.result = typeof result === 'string' ? result : JSON.stringify(result ?? '')
-  if (toolUseResult !== undefined) tool.toolUseResult = toolUseResult
-  tool.status = isError ? 'error' : 'done'
+  assignToolResult(tool, result, isError ? 'error' : 'done', toolUseResult)
+  if (typeof tool.result !== 'string') tool.result = JSON.stringify(tool.result ?? '')
   return true
 }
 
@@ -98,13 +133,18 @@ export const mergeUsage = (assistant, usage) => {
   }
 }
 
-export const finishAssistant = (assistant, status = 'done', now = Date.now(), usage) => {
+export const finishAssistant = (assistant, status = 'done', now = Date.now(), usage, timing) => {
   assistant.pendingControlText = ''
   assistant.content = cleanMessageText(assistant.content)
   archiveStep(assistant, now)
   assistant.attachmentLoading = false
   assistant.status = status
-  assistant.runEndedAt = now
+  assistant.runStartedAt = timing?.startedAt ?? assistant.runStartedAt
+  assistant.runEndedAt = timing?.endedAt ?? now
+  assistant.durationMs = timing?.durationMs ?? (assistant.runStartedAt != null && assistant.runEndedAt != null
+    ? Math.max(0, assistant.runEndedAt - assistant.runStartedAt)
+    : null)
+  assistant.durationEstimated = !!timing?.estimated
   if (usage) assistant.usage = usage
   for (const step of assistant.steps) {
     for (const tool of step.tools) {
@@ -154,20 +194,30 @@ export const applyAgentEvent = (assistant, payload, now = Date.now()) => {
 export const restoreConversation = (flat, now = Date.now()) => {
   const result = []
   let assistant = null
+  let timing
+  const finishTurn = () => {
+    if (assistant) finishAssistant(assistant, timing?.status ?? 'done', timing?.endedAt ?? null, undefined, timing)
+    assistant = null
+  }
   for (const item of flat || []) {
     if ((item.role === 'user' || item.role === 'assistant') && item.content && !cleanMessageText(item.content) && !item.reasoning) continue
     if (item.role === 'user') {
-      if (assistant) { finishAssistant(assistant, 'done', now); assistant = null }
+      finishTurn()
       result.push({ role: 'user', content: item.content || '', attachments: item.attachments || [], images: item.images || [] })
+      timing = item.turnTiming
+      // 取消或失败可能发生在模型返回第一条消息之前。
+      if (timing) {
+        assistant = createAssistant(timing.startedAt)
+        result.push(assistant)
+      }
       continue
     }
-    if (!assistant) { assistant = createAssistant(now); result.push(assistant) }
+    if (!assistant) { assistant = createAssistant(null); result.push(assistant) }
     if (item.role === 'tool') {
       if (item.sourceUuid) assistant.sourceUuid = item.sourceUuid
       const tool = addTool(assistant, { id: item.id, name: item.name, input: item.input })
-      tool.result = item.result ?? null
-      if (item.toolUseResult !== undefined) tool.toolUseResult = item.toolUseResult
-      tool.status = item.status || (tool.result == null ? 'cancelled' : 'done')
+      const status = item.status || (item.result == null ? 'cancelled' : 'done')
+      assignToolResult(tool, item.result ?? null, status, item.toolUseResult)
       continue
     }
     if (item.role === 'assistant') {
@@ -178,6 +228,6 @@ export const restoreConversation = (flat, now = Date.now()) => {
       if (item.usage) mergeUsage(assistant, item.usage)
     }
   }
-  if (assistant) finishAssistant(assistant, 'done', now)
+  finishTurn()
   return result
 }

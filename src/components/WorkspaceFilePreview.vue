@@ -111,8 +111,8 @@ onBeforeUnmount(() => {
   align-items: center;
   height: 44px;
   padding: 0 10px 0 16px;
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--text-secondary);
+  font-size: 13px;
 }
 
 .preview-bar span {

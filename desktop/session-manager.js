@@ -17,7 +17,7 @@ export function sessionKey(workspace, id) {
 
 export class SessionProcessManager {
   // 保留短暂离开后的会话进程，减少冷启动；满载时仍优先回收空闲进程。
-  constructor({ loadHistory, transport = createWorkerTransport, maxWorkers = 4, idleMs = 10 * 60 * 1000, onChange = () => {} } = {}) {
+  constructor({ loadHistory, transport = createWorkerTransport, maxWorkers = 6, idleMs = 10 * 60 * 1000, onChange = () => {} } = {}) {
     this.sessions = new Map()
     this.workers = new Map()
     this.subscribers = new Set()
@@ -57,7 +57,8 @@ export class SessionProcessManager {
     session.persisted = true
     // 浏览历史不能刷新活跃度；只有本次运行产生的事件才优先更新日期。
     const date = session.hasRuntimeActivity ? latestSessionDate(session.date, metadata.date) : metadata.date
-    this.emit(session, { type: 'metadata', date, title: session.title || metadata.title })
+    const title = session.title || metadata.title
+    if (session.date !== date || session.title !== title) this.emit(session, { type: 'metadata', date, title })
     return session
   }
 
@@ -85,13 +86,28 @@ export class SessionProcessManager {
     this.onChange(session, event)
   }
 
-  snapshot() { 
-    return structuredClone([...this.sessions.values()]) 
+  snapshot({ lazy = false } = {}) {
+    return structuredClone(Array.from(this.sessions.values(), session => {
+      const { pendingSubmission, ...view } = session
+      // 重载时运行中的会话需要完整上下文，其余会话在打开时再取正文。
+      if (lazy && !activeStatuses.has(session.status) && session.messages.length) {
+        view.messages = []
+        view.tasks = []
+        view.loaded = false
+      }
+      return view
+    }))
   }
 
   async load(key) {
+    await this.ensureLoaded(key)
+    const { pendingSubmission, ...view } = this.get(key)
+    return structuredClone(view)
+  }
+
+  async ensureLoaded(key) {
     const session = this.get(key)
-    if (session.loaded) return structuredClone(session)//如果会话已经加载完了，返回深拷贝
+    if (session.loaded) return
     if (!this.loads.has(key)) {
       // 合并同一会话并发的历史读取，避免重复读磁盘和重复发事件。
       const promise = (async () => {
@@ -103,7 +119,6 @@ export class SessionProcessManager {
       this.loads.set(key, promise)
     }
     await this.loads.get(key)
-    return structuredClone(session)
   }
 
   async send(key, payload) {
@@ -116,7 +131,7 @@ export class SessionProcessManager {
       return duplicate
     }
     const session = this.get(key)
-    await this.load(key)
+    await this.ensureLoaded(key)
     const accepted = this.submissions.get(payload.submissionId)
     if (accepted) {
       if (accepted.sessionKey !== key) throw new Error('提交 ID 已被其他会话使用')
@@ -125,9 +140,16 @@ export class SessionProcessManager {
     if (activeStatuses.has(session.status)) throw new Error('当前会话正在执行或排队')
     const result = { sessionKey: key, runId: randomUUID(), submissionId: payload.submissionId }
     this.submissions.set(payload.submissionId, result)
-    session.pendingSubmission = structuredClone(payload)
+    const startedAt = Date.now()
+    const { text, attachments, images, rawDraft } = payload
+    session.pendingSubmission = {
+      text, startedAt,
+      attachments: attachments?.slice(),
+      images: images?.map(image => ({ ...image })),
+      rawDraft: rawDraft && { text: rawDraft.text, attachments: rawDraft.attachments?.map(item => ({ ...item })) }
+    }
     session.runId = result.runId
-    this.emit(session, { type: 'submitted', text: payload.text, attachments: payload.attachments, displayImages: payload.displayImages, date: new Date().toISOString() })
+    this.emit(session, { type: 'submitted', text: payload.text, attachments: payload.attachments, displayImages: payload.displayImages, date: new Date(startedAt).toISOString() })
     this.queue.push(key)
     void this.drain()
     return result
@@ -218,7 +240,7 @@ export class SessionProcessManager {
     const session = this.get(key)
     let handle
     try {
-      await this.load(key)
+      await this.ensureLoaded(key)
       if (this.closing || this.warmupTarget !== key || activeStatuses.has(session.status) || this.queue.length) return false
       // 只为最近打开的会话保留一个预热进程，正式任务始终优先。
       const obsolete = [...this.workers].filter(([candidate, worker]) =>
@@ -251,7 +273,9 @@ export class SessionProcessManager {
       await handle.transport.command('set_permission_mode', { mode: session.permissionMode })
       if (session.runId !== runId || session.status !== 'starting') return
       this.emit(session, { type: 'status', status: 'running' })
-      await handle.transport.command('send', { ...session.pendingSubmission, runId })
+      const { text, attachments, images, startedAt } = session.pendingSubmission
+      session.pendingSubmission = null
+      await handle.transport.command('send', { text, attachments, images, startedAt, runId })
     } catch (error) {
       if (session.runId !== runId || !activeStatuses.has(session.status)) return
       this.emit(session, { type: 'error', message: error.message })

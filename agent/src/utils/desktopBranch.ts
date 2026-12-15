@@ -102,6 +102,9 @@ async function writeDesktopBranch(workspace: string, sessionId: string, assistan
   const lines = [
     { type: 'custom-title', sessionId: id, customTitle: title },
     ...forked,
+    ...entries.filter(entry => entry.type === 'turn_duration' && entry.sessionId === sessionId &&
+      selectedIds.has(entry.userMessageUuid) && (!entry.lastAssistantUuid || selectedIds.has(entry.lastAssistantUuid)))
+      .map(entry => ({ ...entry, sessionId: id, isMeta: true })),
     ...(replacements.length ? [{ type: 'content-replacement', sessionId: id, replacements }] : [])
   ]
   await writeFile(join(projectDir, `${id}.jsonl`), lines.map(entry => JSON.stringify(entry)).join('\n') + '\n', { encoding: 'utf8', flag: 'wx', mode: 0o600 })

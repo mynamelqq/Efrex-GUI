@@ -61,6 +61,7 @@ const toolTitle = computed(() => {
     read: '允许读取文件？',
     write: '允许写入文件？',
     edit: '允许编辑文件？',
+    delete: '允许删除文件？',
     glob: '允许查找文件？',
     grep: '允许搜索文件内容？',
     powershell: '允许运行 PowerShell 命令？',
@@ -70,7 +71,7 @@ const toolTitle = computed(() => {
   return names[normalizedName.value] || toolName.value
 })
 const toolIcon = computed(() => {
-  if (/read|file|write|edit/.test(normalizedName.value)) return 'file'
+  if (/read|file|write|edit|^delete$/.test(normalizedName.value)) return 'file'
   if (/glob|grep|search|webfetch|webscrape/.test(normalizedName.value)) return 'search'
   if (/bash|shell|powershell|terminal|exec/.test(normalizedName.value)) return 'terminal'
   return 'code'
@@ -127,7 +128,7 @@ const visibleInput = computed(() => {
   if (props.permission.input === undefined) return null
   if (command.value) return String(command.value)
   const input = parsedInput.value
-  if (input && typeof input === 'object' && /^(read|glob|grep)$/.test(normalizedName.value)) {
+  if (input && typeof input === 'object' && /^(read|delete|glob|grep)$/.test(normalizedName.value)) {
     return Object.entries(input).map(([key, value]) => ['file_path', 'path'].includes(key) ? String(value) : `${key}: ${typeof value === 'string' ? value : JSON.stringify(value)}`).join('\n')
   }
   return typeof parsedInput.value === 'string'
@@ -155,7 +156,7 @@ const visibleInput = computed(() => {
 .permission-web-meta {
   display: block;
   margin-top: 6px;
-  color: #8b919a;
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -164,19 +165,19 @@ const visibleInput = computed(() => {
   align-items: center;
   gap: 7px;
   color: #454c57;
-  font-size: 13px;
+  font-size: var(--font-size-ui);
   overflow-wrap: anywhere;
 }
 
 .permission-web-site :deep(.icon) {
   width: 15px;
   height: 15px;
-  color: #858c96;
+  color: var(--muted);
 }
 
 .permission-web-url {
   margin: 6px 0 0;
-  color: #858c96;
+  color: var(--muted);
   font-size: 12px;
   line-height: 1.6;
   overflow-wrap: anywhere;
@@ -233,7 +234,7 @@ const visibleInput = computed(() => {
 
 .permission-label,
 .permission-section-label {
-  color: #858b95;
+  color: var(--muted);
   font-size: 12px;
   line-height: 1.4;
 }
@@ -251,7 +252,7 @@ h3 {
   margin: 0;
   overflow: auto;
   color: #606773;
-  font-size: 13px;
+  font-size: var(--font-size-ui);
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -283,7 +284,7 @@ h3 {
   width: 14px;
   height: 14px;
   flex: none;
-  color: #858c96;
+  color: var(--muted);
 }
 
 .permission-diff-path-text {
@@ -366,7 +367,7 @@ h3 {
   place-items: center;
   border-radius: 5px;
   background: #e8e9eb;
-  color: #747a84;
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -374,7 +375,7 @@ h3 {
   width: 15px;
   height: 15px;
   margin-left: auto;
-  color: #858b95;
+  color: var(--muted);
 }
 
 .permission-allow {

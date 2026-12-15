@@ -31,9 +31,53 @@ for (const cwd of roots) {
     uuid: randomUUID(), parentUuid: assistant.uuid, type: 'user', cwd, message: { role: 'user', content: [result] },
     toolUseResult: { type: 'create', filePath, content: '# Hello', originalFile: null }
   }
-  const history = [user, assistant, response].map(entry => JSON.stringify(entry)).join('\n')
+  const reply = {
+    uuid: randomUUID(), parentUuid: response.uuid, type: 'assistant', cwd,
+    message: { role: 'assistant', content: [{ type: 'text', text: '入口文件 [index.js](src/index.js)，使用说明见 [ReadMe.md](ReadMe.md)。参考 [Material Icon Theme](https://www.npmjs.com/package/material-icon-theme)。' }] }
+  }
+  const entries = [user, assistant, response]
+  if (cwd === roots[0]) {
+    reply.message.content[0].text = [
+      '## 汉诺塔求解',
+      reply.message.content[0].text,
+      '- 从标准输入读取 `n`，支持多组数据。\n- 按照 **起点 → 终点** 的顺序输出每次移动。',
+      '> 输入 0 或读到文件末尾时，程序结束。',
+      '### 编译与运行',
+      '~~~js\nconst input = [1, 2, 3]\nconst moves = input.map(n => 2 ** n - 1)\nconsole.log(moves) // ' + 'long line '.repeat(16) + '\n~~~',
+      '| 圆盘数 | 移动次数 | 空间复杂度 |\n| :--- | ---: | :--- |\n| 3 | 7 | O(n) |\n| 8 | 255 | O(n) |'
+    ].join('\n\n')
+    const source = path.join(cwd, 'src', 'hanoi.cpp')
+    const edit = { ...tool, id: randomUUID(), input: { file_path: source, content: 'int main() {\n  return 0;\n}' } }
+    const step = { ...assistant, uuid: randomUUID(), parentUuid: response.uuid, message: { role: 'assistant', content: [edit] } }
+    const update = {
+      ...response, uuid: randomUUID(), parentUuid: step.uuid,
+      message: { role: 'user', content: [{ ...result, tool_use_id: edit.id, content: 'File updated: ' + source }] },
+      toolUseResult: { type: 'update', filePath: source, content: edit.input.content, originalFile: 'int main() {}' }
+    }
+    entries.push(step, update)
+    const obsolete = path.join(cwd, 'src', 'obsolete.js')
+    const deletion = { ...tool, id: randomUUID(), name: 'Delete', input: { file_path: obsolete } }
+    const deleting = { ...step, uuid: randomUUID(), parentUuid: update.uuid, message: { role: 'assistant', content: [deletion] } }
+    const deleted = {
+      ...response, uuid: randomUUID(), parentUuid: deleting.uuid,
+      message: { role: 'user', content: [{ ...result, tool_use_id: deletion.id, content: 'Deleted ' + obsolete }] },
+      toolUseResult: { type: 'delete', filePath: obsolete, originalFile: 'const obsolete = true\n' }
+    }
+    entries.push(deleting, deleted)
+    reply.parentUuid = deleted.uuid
+  }
+  entries.push(reply)
+  if (cwd === roots[1]) {
+    for (let i = 1; i <= 500; i++) {
+      const question = { ...user, uuid: randomUUID(), parentUuid: entries.at(-1).uuid, message: { content: 'question-' + i } }
+      const text = 'answer-' + i + '\n\n' + 'variable height\n'.repeat(i % 9)
+      entries.push(question, { ...reply, uuid: randomUUID(), parentUuid: question.uuid, message: { role: 'assistant', content: [{ type: 'text', text }] } })
+    }
+  }
+  const history = entries.map(entry => JSON.stringify(entry)).join('\n')
   writeFileSync(path.join(project, randomUUID() + '.jsonl'), history + '\n')
   writeFileSync(path.join(cwd, 'src', 'index.js'), Array.from({ length: 200 }, (_, i) => 'export const number' + i + ' = ' + i).join('\n'))
+  writeFileSync(path.join(cwd, 'src', 'app.component.ts'), 'export class App {}')
   writeFileSync(path.join(cwd, 'ReadMe.md'), '# Hello')
 }
 
@@ -88,12 +132,46 @@ async function run() {
     await click('.window-bar-toggle')
     await until("!!visibleElement('.sidebar-profile')")
     await select('alpha', true)
+    await until("!!visibleElement('.md-code-block pre')")
+    assert.equal(await evaluate("visibleElement('.md-code-block pre').scrollWidth > visibleElement('.md-code-block pre').clientWidth"), true)
+    await click('[data-wrap-code]')
+    await until("visibleElement('.md-code-block pre').scrollWidth === visibleElement('.md-code-block pre').clientWidth")
+    await click('[data-wrap-code]')
+    assert.equal(await evaluate("getComputedStyle(visibleElement('.md-table td:nth-child(2)')).textAlign"), 'right')
+    await evaluate("Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: async text => { window.copiedCode = text } })")
+    await click('[data-copy-code]')
+    await until("!!visibleElement('[data-copy-code]', '已复制') && window.copiedCode === visibleElement('.md-code-block code').textContent")
+    await evaluate("delete navigator.clipboard.writeText")
+    await click('.changed-files-toggle')
+    await until("!!visibleElement('.changed-file-row .file-icon--cpp')")
+    assert.ok(await evaluate(`(() => {
+      const row = visibleElement('.changed-file-row', 'hanoi.cpp')
+      return row.querySelector('.file-name').getBoundingClientRect().left -
+        row.querySelector('.file-icon').getBoundingClientRect().right >= 6
+    })()`))
+    assert.equal(await evaluate("visibleElement('.changed-file-row', 'hanoi.cpp').querySelector('.file-dir').textContent"), 'src/')
+    assert.equal(await evaluate("visibleElement('.changed-file-row', 'obsolete.js').querySelector('.file-status').textContent.trim()"), '删除')
+    await click('.changed-file-row', 'obsolete.js')
+    await until("!!visibleElement('.changes-diff-row.is-remove', 'const obsolete = true')")
+    await click('.side-tab-close')
+    await until("!visibleElement('.chat-side-panel')")
     if (process.env.EFREX_SIDEBAR_SCREENSHOT) {
       await delay(350)
       writeFileSync(process.env.EFREX_SIDEBAR_SCREENSHOT, (await win.webContents.capturePage()).resize({ width: 1400 }).toPNG())
     }
     await click('.sidebar-profile')
     await click('.settings-close')
+    await until("!!visibleElement('.md-file-link .file-icon--js')")
+    assert.equal(await evaluate("visibleElement('.md-file-link').title"), 'src/index.js')
+    assert.equal(await evaluate("visibleElement('.markdown-content a', 'Material Icon Theme').querySelector('.file-icon')"), null)
+    await click('.md-file-link .md-file-icon')
+    await until("!!visibleElement('.reader', 'number0')")
+    await click('.markdown-content a', 'ReadMe.md')
+    await until("!!visibleElement('.reader', '# Hello')")
+    assert.equal(await evaluate("document.querySelectorAll('.files-panel').length"), 1)
+    await click('[aria-label="显示目录"]')
+    await click('.side-tab-close')
+    await until("!visibleElement('.chat-side-panel')")
     const first = await terminal(roots[0])
     await evaluate(`window.sidebarTerminal.write('${first}', "cd src\\r")`)
     await click('[aria-label="新标签页"]')
@@ -109,6 +187,7 @@ async function run() {
     await click('[aria-label="侧栏全屏"]')
     await until("!!visibleElement('.files-panel:not(.narrow)')")
     await click('.tree-item', 'src')
+    await until("visibleElement('.tree-item', 'app.component.ts')?.querySelector('img')?.naturalWidth > 0")
     await click('.tree-item', 'index.js')
     await until("!!visibleElement('.reader')?.textContent.includes('number199')")
     await evaluate("visibleElement('.reader').scrollTop = 510")
@@ -155,6 +234,16 @@ async function run() {
     await click('.chat-side-panel [aria-label="收起侧栏"]')
     await until("document.activeElement === visibleElement('.hero-header button') && !visibleElement('.chat-side-panel')")
     await select('beta', true)
+    await until("!!visibleElement('.changed-files-toggle', '新建 1 个文件')")
+    assert.equal(await evaluate("visibleElement('.changed-files-toggle').getAttribute('aria-expanded')"), 'false')
+    assert.equal(await evaluate("visibleElement('.changed-file-row').closest('.accordion-panel').inert"), true)
+    if (process.env.EFREX_SINGLE_SCREENSHOT) {
+      await delay(350)
+      writeFileSync(process.env.EFREX_SINGLE_SCREENSHOT, (await win.webContents.capturePage()).resize({ width: 1200 }).toPNG())
+    }
+    await click('.changed-files-toggle')
+    await until("!!visibleElement('.changed-file-row', 'ReadMe.md') && !visibleElement('.changed-file-row').closest('.accordion-panel').inert")
+    await click('.changed-files-toggle')
     const second = await terminal(roots[1])
     assert.notEqual(first, second)
     assert.equal(await evaluate("document.querySelectorAll('.xterm').length"), 2)
@@ -177,6 +266,22 @@ async function run() {
     await select('beta')
     await click('.side-tab-close')
     await until("document.querySelectorAll('.xterm').length === 0")
+    await evaluate("window.chat = visibleElement('.chat-messages'); chat.scrollTop = chat.scrollHeight / 2")
+    await until("Number(chat.querySelector('article')?.dataset.messageIndex) > 300")
+    await delay(300)
+    const count = await evaluate("chat.querySelectorAll('article').length")
+    assert.ok(count > 0 && count < 80)
+    console.log('Mounted messages in middle of 1002:', count)
+    const anchor = await evaluate("chat.scrollTop")
+    await select('alpha')
+    await click('.recent-link', 'workspace-beta')
+    await until("Math.abs(visibleElement('.chat-messages').scrollTop - " + anchor + ") < 3")
+    await click('.scroll-bottom-btn')
+    await until("!!visibleElement('.chat-message', 'answer-500')")
+    await delay(300)
+    assert.ok(await evaluate("(() => { const el = visibleElement('.chat-messages'); return el.scrollHeight - el.scrollTop - el.clientHeight < 3 })()"))
+    await evaluate("visibleElement('.chat-messages').scrollTop = 0")
+    await until("!!visibleElement('.chat-message', 'workspace-beta')")
     await delay(250)
     console.log('Workspace UI smoke passed')
     app.exit(0)
