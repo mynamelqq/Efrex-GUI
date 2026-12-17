@@ -1,14 +1,21 @@
 import { createInterface } from 'node:readline'
-import { getSessionId, switchSession } from '../src/bootstrap/state.js'
+import { getSessionId, switchSession, addInvokedSkill } from '../src/bootstrap/state.js'
 import { setup } from '../src/setup.js'
-import { enableConfigs } from '../src/utils/config.js'
+import { enableConfigs, invalidateGlobalConfigCache } from '../src/utils/config.js'
+import { getGlobalEfrexFile } from '../src/utils/env.js'
 import { applySafeConfigEnvironmentVariables, getSettingsWithErrors } from '../src/utils/settings/settings.js'
 import { settingsChangeDetector } from '../src/utils/settings/changeDetector.js'
 import { getDefaultAppState } from '../src/state/AppStateStore.js'
 import { getSystemPrompt } from '../src/constants/prompts.js'
-import { getUserContext, getSystemContext } from '../src/context.js'
-import { createFileStateCacheWithSizeLimit } from '../src/utils/fileStateCache.js'
+import { getUserContext, getSystemContext, getContextWindowForModel } from '../src/context.js'
+import { getAutoCompactThreshold, isAutoCompactEnabled } from '../src/services/compact/autoCompact.js'
+import { tokenCountWithEstimation } from '../src/utils/tokens.js'
+import { getMessagesAfterCompactBoundary, isCompactBoundaryMessage } from '../src/utils/messages.js'
+import type { CompactProgressEvent } from '../src/Tool.js'
+import { createFileStateCacheWithSizeLimit, restoreReadFileState } from '../src/utils/fileStateCache.js'
 import { query } from '../src/query.js'
+import compactCommand from '../src/commands/compact/index.js'
+import { buildPostCompactMessages } from '../src/services/compact/compact.js'
 import { asSystemPrompt } from '../src/prompt.js'
 import { assembleToolPool } from '../src/tools.js'
 import type { ToolPermissionContext } from '../src/Tool.js'
@@ -27,8 +34,18 @@ import { loadConversationForResume } from '../src/utils/conservationRecovery.js'
 import { processResumedConversation } from '../src/utils/sessionRestore.js'
 import type { Message } from '../src/package/message.js'
 import { clearServerCache, getMcpToolsCommandsAndResources } from '../src/services/mcp/client.js'
-import { getAllMcpConfigs } from '../src/services/mcp/config.js'
-import { getSkillDirCommands } from '../src/skills/loadSkillsDir.js'
+import { getAllMcpConfigs, isMcpServerDisabled, setMcpServerEnabled } from '../src/services/mcp/config.js'
+import { clearCommandMemoizationCaches, getCommands, findCommand } from '../src/commands.js'
+import { desktopSkillRevision } from '../src/utils/desktopSkills.js'
+import { clearSkillCaches, getLoadedDynamicDirs, refreshDynamicSkills } from '../src/skills/loadSkillsDir.js'
+import { initBundledSkills } from '../src/skills/bundled/index.js'
+import { skillChangeDetector } from '../src/utils/skills/skillChangeDetector.js'
+import { getSkillListingAttachments, resetSentSkillNames } from '../src/utils/attachments.js'
+import { createAttachmentMessage, createUserMessage } from '../src/utils/messages.js'
+import { recordSkillUsage } from '../src/utils/suggestions/skillUsageTracking.js'
+import { parseSlashCommand } from '../src/utils/slashCommandParsing.js'
+import { uniqBy } from 'lodash'
+import type { TextBlockParam } from '@anthropic-ai/sdk/resources'
 import type { Command } from '../src/types/command.js'
 import { processTextPrompt } from '../src/utils/processUserInput/processTextPrompt.js'
 import {
@@ -69,11 +86,22 @@ function applyDesktopSettingsEnvironment() {//每次配置变化时，先撤销�
   appliedEnvironmentKeys = new Set(Object.keys(process.env).filter(key => process.env[key] !== inheritedEnvironment[key]))
 }
 applyDesktopSettingsEnvironment()
+initBundledSkills()
 if (boundSessionId) process.env.TASK_LIST_ID = boundSessionId
 await settingsChangeDetector.initialize()//配置文件改动检测器初始化
+void skillChangeDetector.initialize()
 
 let state = getDefaultAppState()
 let messages: Message[] = []
+function reportContext() {
+  const model = state.mainLoopModel
+  output({
+    type: 'context_usage',
+    used: tokenCountWithEstimation(getMessagesAfterCompactBoundary(messages)),
+    capacity: model ? getContextWindowForModel(model) : null,
+    threshold: model && isAutoCompactEnabled() ? getAutoCompactThreshold(model) : null
+  })
+}
 let contentReplacementState = provisionContentReplacementState()
 let transcriptParent: Message['uuid'] | null = null
 let controller: AbortController | null = null
@@ -142,6 +170,7 @@ const signature = (file: string) => {//检查文件是否变化
     return `${stat.mtimeMs}:${stat.size}`
   } catch { return 'missing' }
 }
+let projectConfigSignature = signature(getGlobalEfrexFile())
 for (const source of SETTING_SOURCES) {
   const file = getSettingsFilePathForSource(source)
   if (file) signatures.set(file, signature(file))
@@ -154,32 +183,68 @@ settingsChangeDetector.subscribe(source => {
   clearOpenAIClientCache()
   resetAuxiliaryClientSettings()
   state = { ...state, mainLoopModel: getDefaultAppState().mainLoopModel }
+  reportContext()
   output({ type: 'settings', model: state.mainLoopModel, settingsModel: state.settings.model, permissionMode: state.toolPermissionContext.mode, errors: getSettingsWithErrors().errors })
   scheduleMcpReload()
 })
 output({ type: 'ready', workspace, model: state.mainLoopModel, settingsModel: state.settings.model, permissionMode: state.toolPermissionContext.mode, errors: getSettingsWithErrors().errors })
 subscribeTasksV2(tasks => output({ type: 'tasks', tasks }))
-async function loadMcp(reconnect: boolean) {
+const serverCommands = new Map<string, Command[]>()
+async function loadMcp(reconnect: boolean, target?: string) {
+  if (!target) output({ type: 'mcp_loading' })
   if (reconnect) {
-    const previous = state.mcp.clients
+    const previous = state.mcp.clients.filter(client => client.type !== 'disabled' && (!target || client.name === target))
     await Promise.allSettled(previous.map(client => clearServerCache(client.name, client.config)))
-    state = { ...state, mcp: { ...state.mcp, clients: [], tools: [], commands: [], resources: {} } }
+    if (!target) {
+      serverCommands.clear()
+      state = { ...state, mcp: { ...state.mcp, clients: [], tools: [], commands: [], resources: {} } }
+    }
   }
   const { servers, errors } = await getAllMcpConfigs()
+  if (target && !Object.hasOwn(servers, target)) throw new Error('服务器配置已变更')
   if (errors.length) output({ type: 'mcp_error', message: errors.map(error => JSON.stringify(error)).join('\n') })
   await getMcpToolsCommandsAndResources(({ client, tools, commands }) => {
+    serverCommands.set(client.name, commands)
     state = {
       ...state,
       mcp: {
         ...state.mcp,
         clients: [...state.mcp.clients.filter(item => item.name !== client.name), client],
         tools: [...state.mcp.tools.filter(item => item.mcpInfo?.serverName !== client.name), ...tools],
-        commands: [...state.mcp.commands, ...commands]
+        commands: [...serverCommands.values()].flat()
       }
     }
     output({ type: 'mcp', server: client.name, status: client.type, tools: tools.map(tool => tool.name) })
-  }, servers)
+  }, target ? { [target]: servers[target]! } : servers)
   output({ type: 'mcp_snapshot', servers: state.mcp.clients.map(client => ({ name: client.name, status: client.type })), tools: state.mcp.tools.map(tool => tool.name) })
+  emitSkills()
+}
+function serializeDesktopSkills(commands: Command[]) {
+  const dynamicDirs = new Set(getLoadedDynamicDirs())
+  return uniqBy(
+    commands.filter(
+      cmd =>
+        cmd.type === 'prompt' &&
+        cmd.source !== 'builtin' &&
+        cmd.userInvocable !== false &&
+        !cmd.isHidden,
+    ),
+    'name',
+  ).map(cmd => ({
+    name: cmd.name,
+    description: cmd.description,
+    whenToUse: cmd.whenToUse,
+    argumentHint: cmd.argumentHint,
+    source: cmd.source,
+    loadedFrom: cmd.loadedFrom,
+    runtime: cmd.type === 'prompt' && (cmd.loadedFrom === 'mcp' || cmd.source === 'mcp' ||
+      !!(cmd.skillRoot && dynamicDirs.has(path.dirname(cmd.skillRoot)))),
+    conditionalRoot: cmd.type === 'prompt' && cmd.paths?.length ? cmd.skillRoot : undefined,
+  }))
+}
+function emitSkills() {
+  if (skillRevision === undefined) return
+  output({ type: 'skills', skills: serializeDesktopSkills([...cliCommands, ...state.mcp.commands]) })
 }
 function scheduleMcpReload() {
   mcpReloadPending = true
@@ -190,14 +255,46 @@ function scheduleMcpReload() {
     await loadMcp(true)
   }).catch(error => { output({ type: 'mcp_error', message: error instanceof Error ? error.message : String(error) }) })
 }
+let skillRevision: string | undefined
 mcpLoad = loadMcp(false).catch(error => { output({ type: 'mcp_error', message: error instanceof Error ? error.message : String(error) }) })
-const commandsReady = getSkillDirCommands(workspace).then(commands => { cliCommands = commands }).catch(error => { output({ type: 'command_error', message: error instanceof Error ? error.message : String(error) }) })
+let commandQueue = Promise.resolve()
+function refreshCommands(notified = false) {
+  const refresh = commandQueue.then(async () => {
+    const revision = await desktopSkillRevision(workspace, getLoadedDynamicDirs())
+    if (revision !== skillRevision && skillRevision !== undefined) {
+      clearSkillCaches(true)
+      clearCommandMemoizationCaches()
+      await refreshDynamicSkills()
+      resetSentSkillNames()
+    } else if (!notified && skillRevision !== undefined) return
+    cliCommands = await getCommands(workspace)
+    skillRevision = revision
+    emitSkills()
+  })
+  commandQueue = refresh.catch(error => {
+    output({ type: 'command_error', message: error instanceof Error ? error.message : String(error) })
+  })
+  return refresh
+}
+void refreshCommands()
+skillChangeDetector.subscribe(() => {
+  void refreshCommands(true)
+})
 for (let directory = workspace; ; directory = path.dirname(directory)) {
   const file = path.join(directory, '.mcp.json')
   mcpSignatures.set(file, signature(file))
   if (directory === path.parse(directory).root) break
 }
 function scanConfigFiles() {
+  // 项目级 MCP 开关由不同会话的 Worker 共享。
+  const currentSignature = signature(getGlobalEfrexFile())
+  if (projectConfigSignature !== currentSignature) {
+    projectConfigSignature = currentSignature
+    invalidateGlobalConfigCache()
+    if (state.mcp.clients.some(client => isMcpServerDisabled(client.name) !== (client.type === 'disabled'))) {
+      scheduleMcpReload()
+    }
+  }
   for (const source of SETTING_SOURCES) {
     const file = getSettingsFilePathForSource(source)
     if (!file) continue
@@ -219,7 +316,7 @@ setInterval(() => {
   scanConfigFiles()
 }, 2000)
 
-async function send(text: string, attachments: string[] = [], pastedImages: DesktopPastedImage[] = [], startedAt = Date.now()) {
+async function send(text: string, attachments: string[] = [], pastedImages: DesktopPastedImage[] = [], startedAt = Date.now(), compactInstructions?: string | null, invokedSkills: string[] = []) {
   if (controller) throw new Error('Request already running')
   if (restoring) throw new Error('正在恢复会话，请稍后发送')
   scanConfigFiles()
@@ -233,14 +330,15 @@ async function send(text: string, attachments: string[] = [], pastedImages: Desk
   const runUsage = { inputTokens: 0, outputTokens: 0, cachedTokens: 0 }
   let completion: { type: 'done' | 'cancelled' | 'error', usage?: typeof runUsage, message?: string } | null = null
   try {
-    await commandsReady
+    await refreshCommands()
+    const allCommands = uniqBy([...cliCommands, ...state.mcp.commands], 'name')
     const tools = assembleToolPool(state.toolPermissionContext, state.mcp.tools)
     let toolPool = tools
     let mcpToolsSnapshot = state.mcp.tools
     let permissionContextSnapshot = state.toolPermissionContext
     const toolUseContext = {
       options: {
-        commands: [...cliCommands, ...state.mcp.commands], tools, debug: false, verbose: false,
+        commands: allCommands, tools, debug: false, verbose: false,
         thinkingConfig: { type: 'disabled' }, mainLoopModel: state.mainLoopModel,
         isNonInteractiveSession: false, mcpClients: state.mcp.clients,
         refreshTools: () => {
@@ -253,6 +351,7 @@ async function send(text: string, attachments: string[] = [], pastedImages: Desk
         }
       },
       abortController: controller,
+      onCompactProgress: (progress: CompactProgressEvent) => output({ type: 'event', event: progress }),
       readFileState: fileState,
       contentReplacementState,
       messages,
@@ -268,6 +367,22 @@ async function send(text: string, attachments: string[] = [], pastedImages: Desk
         state = { ...state, fileHistory: update(state.fileHistory) }
       }
     }
+    if (typeof compactInstructions === 'string') {
+      if (!compactCommand.isEnabled()) throw new Error('上下文压缩已禁用')
+      if (!messages.length) throw new Error('暂无可压缩的上下文')
+      const { call: runCompact } = await compactCommand.load()
+      controller.signal.throwIfAborted()
+      const result = await runCompact(compactInstructions, toolUseContext as Parameters<typeof runCompact>[1])
+      controller.signal.throwIfAborted()
+      if (result.type !== 'compact') throw new Error('上下文压缩未完成')
+      const next = buildPostCompactMessages(result.compactionResult)
+      // 边界和摘要一起写入，成功后再切换运行中的上下文。
+      transcriptParent = await recordTranscript(next, transcriptParent ?? undefined, next)
+      messages = next
+      reportContext()
+      completion = { type: 'done' }
+      return
+    }
     const hasAttachmentPayload = attachments.length > 0 || pastedImages.length > 0
     if (hasAttachmentPayload) output({ type: 'attachment_loading' })
     let preparedAttachments: Awaited<ReturnType<typeof prepareAttachmentInput>>
@@ -278,7 +393,75 @@ async function send(text: string, attachments: string[] = [], pastedImages: Desk
     const imageMetadataTexts = preparedAttachments.imageMetadataTexts
     const imagePasteIds = preparedAttachments.imagePasteIds
     const normalizedInput = input
-    const prepared = processTextPrompt(normalizedInput, imageContentBlocks, [], imagePasteIds)
+    const skillListingAttachments = await getSkillListingAttachments(toolUseContext as never)
+    const skillListingMessages = skillListingAttachments.map(attachment => createAttachmentMessage(attachment))
+
+    // 处理用户显式引用的 skill token（或直接输入的 /skill 命令）
+    const explicitSkills = [...new Set(
+      invokedSkills
+        .filter((name): name is string => typeof name === 'string')
+        .map(name => name.trim().replace(/^\/+/, ''))
+        .filter(Boolean)
+    )]
+    let skillsToExpand = explicitSkills
+    let skillArgsText = text.trim()
+    if (skillsToExpand.length > 0) {
+      // 去掉正文里对应的 /skill 令牌，将剩余指令作为参数传给 skill
+      let remaining = text
+      for (const name of skillsToExpand) {
+        const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        remaining = remaining.replace(new RegExp(`(^|\\s)/${escaped}(?=\\s|/|$)`, 'g'), '$1')
+      }
+      skillArgsText = remaining.trim()
+    } else {
+      const parsedSlash = parseSlashCommand(text)
+      if (parsedSlash) {
+        const matched = findCommand(parsedSlash.commandName, allCommands)
+        if (matched && matched.type === 'prompt') {
+          skillsToExpand = [matched.name]
+          skillArgsText = parsedSlash.args
+        }
+      }
+    }
+
+    const skillMetaMessages: Message[] = []
+    for (const skillName of skillsToExpand) {
+      const command = findCommand(skillName, allCommands)
+      if (!command || command.type !== 'prompt') continue
+      recordSkillUsage(command.name)
+      output({ type: 'command', name: command.name })
+      const blocks = await command.getPromptForCommand(skillArgsText, toolUseContext as never)
+      const skillPath = command.source ? `${command.source}:${command.name}` : command.name
+      const skillContent = blocks
+        .filter((b): b is TextBlockParam => b.type === 'text')
+        .map(b => b.text)
+        .join('\n\n')
+      addInvokedSkill(command.name, skillPath, skillContent, null)
+      skillMetaMessages.push(createUserMessage({ content: blocks, isMeta: true }))
+      if (command.allowedTools?.length) {
+        state = {
+          ...state,
+          toolPermissionContext: {
+            ...state.toolPermissionContext,
+            alwaysAllowRules: {
+              ...state.toolPermissionContext.alwaysAllowRules,
+              command: [
+                ...new Set([
+                  ...(state.toolPermissionContext.alwaysAllowRules.command || []),
+                  ...command.allowedTools,
+                ]),
+              ],
+            },
+          },
+        }
+      }
+      if (command.effort !== undefined) {
+        state = { ...state, effortValue: command.effort }
+      }
+    }
+
+    const prepared = processTextPrompt(normalizedInput, imageContentBlocks, skillListingMessages, imagePasteIds)
+    if (skillMetaMessages.length > 0) prepared.messages.push(...skillMetaMessages)
     const imageMetaMessage = createImageMetadataMessage(imageMetadataTexts)
     if (imageMetaMessage) prepared.messages.push(imageMetaMessage)
     if (!prepared.shouldQuery) {
@@ -286,6 +469,7 @@ async function send(text: string, attachments: string[] = [], pastedImages: Desk
       return
     }
     messages.push(...prepared.messages)
+    reportContext()
     for (const message of prepared.messages) {
       if (message.type === 'user' && !message.isMeta) {
         userMessageUuid ??= message.uuid
@@ -334,10 +518,20 @@ async function send(text: string, attachments: string[] = [], pastedImages: Desk
           runUsage.cachedTokens += counts.cache_read_input_tokens || 0
         }
       }
-      if ((event.type === 'assistant' || event.type === 'user') && 'uuid' in event && 'message' in event) {
+      if (event.type === 'system' && isCompactBoundaryMessage(event)) {
+        // 保留旧链尾供桌面历史回溯，模型从新边界开始。
+        messages.length = 0
+        messages.push(event)
+        transcriptParent = await recordTranscript(messages, transcriptParent ?? undefined)
+      } else if (event.type === 'attachment' && event.attachment.type === 'file') {
+        messages.push(event)
+        reportContext()
+      } else if ((event.type === 'assistant' || event.type === 'user') && 'uuid' in event && 'message' in event) {
         messages.push(event as Message)
         if (event.type === 'assistant') lastAssistantUuid = event.uuid as string
         transcriptParent = await recordTranscript([event as Message], transcriptParent ?? undefined, messages)
+        reportContext()
+        if (event.type === 'user' && event.isCompactSummary) continue
       }
       output({ type: 'event', event })
     }
@@ -379,6 +573,7 @@ async function resume(sessionId?: string) {
     const restored = await processResumedConversation(result, { transcriptPath: result.fullPath }, { currentCwd: workspace, initialState: state })
     state = restored.initialState
     messages = restored.messages
+    restoreReadFileState(fileState, messages, workspace)
     contentReplacementState = provisionContentReplacementState(messages, restored.contentReplacements)
     // 记录 transcript 链尾，后续消息接续写入同一会话。
     transcriptParent = messages.findLast(message => message.type === 'user' || message.type === 'assistant')?.uuid ?? null
@@ -420,12 +615,32 @@ for await (const line of createInterface({ input: process.stdin })) {//读取主
         if (controller || restoring) throw new Error('会话正在执行')
         if (boundSessionId && command.sessionId !== boundSessionId) throw new Error('会话身份不匹配')
         if (command.resume) await resume(command.sessionId)
+        reportContext()
+        ack()
+      } catch (error) { ack(error instanceof Error ? error.message : String(error)) }
+      continue
+    }
+    if (command.type === 'mcp_action') {
+      try {
+        if (controller || restoring) throw new Error('请等待当前任务完成')
+        await mcpLoad
+        const { name, action } = command
+        if (!name || !state.mcp.clients.some(client => client.name === name)) throw new Error('服务器不存在')
+        if (action === 'enable' || action === 'disable') {
+          setMcpServerEnabled(name, action === 'enable')
+          projectConfigSignature = signature(getGlobalEfrexFile())
+          if (isMcpServerDisabled(name) !== (action === 'disable')) throw new Error('无法保存 MCP 配置')
+        } else if (action !== 'reconnect') throw new Error('未知操作')
+        const refresh = loadMcp(true, name)
+        mcpLoad = refresh.catch(() => {})
+        await refresh
         ack()
       } catch (error) { ack(error instanceof Error ? error.message : String(error)) }
       continue
     }
     if (command.type === 'shutdown') {
       cancelCurrentRun()
+      skillChangeDetector.dispose()
       const deadline = Date.now() + 4000
       while (controller && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20))
       await flushTranscript().catch(() => {})
@@ -449,7 +664,7 @@ for await (const line of createInterface({ input: process.stdin })) {//读取主
       desktopRunId = command.runId || null
     }
     if (command.type === 'send' && typeof command.text === 'string')
-       void send(command.text, Array.isArray(command.attachments) ? command.attachments : [], Array.isArray(command.images) ? command.images : [], command.startedAt).catch(error => output({ type: 'error', message: error.message }))
+       void send(command.text, Array.isArray(command.attachments) ? command.attachments : [], Array.isArray(command.images) ? command.images : [], command.startedAt, command.compactInstructions, Array.isArray(command.skills) ? command.skills : []).catch(error => output({ type: 'error', message: error.message }))
     if (command.type === 'cancel') cancelCurrentRun()
     if (command.type === 'permission' && typeof command.id === 'string') {
       const entry = pendingPermissions.get(command.id)

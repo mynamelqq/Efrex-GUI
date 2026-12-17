@@ -21,6 +21,7 @@
       @copy="$emit('copy', $event)"
       @branch="$emit('branch', $event)"
     />
+    <CompactionStatus v-else-if="message.role === 'compact'" :status="message.status" />
     <template v-else>
       <MessageImages v-if="message.images?.length" :images="message.images" @preview-images="$emit('preview-images', $event)" />
       <div v-if="message.content" class="chat-text">{{ message.content }}</div>
@@ -59,6 +60,7 @@
 import { computed } from 'vue'
 import { useMessageWindow } from '../composables/useMessageWindow.js'
 import AssistantMessage from './AssistantMessage.vue'
+import CompactionStatus from './CompactionStatus.vue'
 import MessageImages from './MessageImages.vue'
 import Icon from './Icon.vue'
 

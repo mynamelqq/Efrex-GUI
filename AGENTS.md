@@ -36,7 +36,9 @@ Use a Notion-like, Linear Light Mode, clean minimalist AI workspace style with S
 Keep the conversation heading, message stream, and composer on the same centered visual axis (currently a 768px maximum width). Place user messages on the right in quiet light-gray rounded bubbles; show assistant responses directly on the white canvas without redundant role labels. Treat the composer as the primary interaction surface: a roomy multiline text area above a compact toolbar, with a generous radius and a subtle shadow. Focusing a text area must not change its container border color or shadow; the caret provides the focus cue. Preserve visible keyboard focus for buttons and other non-text controls.
 
 Use one clear entry point for each action. Keep sidebar actions lightweight, with line icons and a soft hover surface; avoid heavy filled navigation buttons. Let the white main canvas sit gently within the light-gray app background with a rounded upper-left corner. Keep the top window bar quiet and integrated with the canvas, without duplicate branding or hard full-width dividers. Minimize, maximize, and close controls should have consistent neutral hover feedback; never show a red hover block on the close button. Components should expose primary content and actions immediately and remain visually coherent across the dashboard and Electron window controls.
-
+柔和浅灰阶（避免刺眼纯白叠加与高饱和色），仅在 Diff 等语义场景用低饱和红/绿点缀。
+层级：去边框、去竖线、去多余标题栏，靠留白、字重、极浅底色和自然对齐建立清晰的视觉秩序。
+交互：常驻元素极简，次级操作悬停渐显；同组元素共享统一圆角容器，反馈温和一致。
 ## Testing Guidelines
 
 No test framework or coverage threshold is configured. For changes, run `npm run build`, launch with `npm start`, and exercise affected interactions such as window controls and attachment dialogs. If tests are added, place them beside the feature or under a clearly named `tests/` directory and add a corresponding npm script.

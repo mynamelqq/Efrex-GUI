@@ -26,7 +26,8 @@
     "test:performance": "npm run agent:host && node --test tests/desktop-performance.test.mjs",
     "test:workspace-ui": "npm run build && electron tests/electron-workspace.mjs",
     "test:sessions": "node --test tests/session-*.test.mjs",
-    "test:electron": "npm run build && node tests/electron-session-runner.mjs"
+    "test:electron": "npm run build && node tests/electron-session-runner.mjs",
+    "test:skills": "npm run build && electron tests/electron-skills.mjs && cd agent && bun test --timeout 20000 desktop/skills.test.ts"
   },
   "build": {
     "appId": "com.efrex.code",

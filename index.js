@@ -17,7 +17,11 @@ import {
   createDesktopBranch,
   loadDesktopHistory,
   loadDesktopSession,
+  renameDesktopSession,
+  deleteDesktopSession,
   readDesktopConnection,
+  readDesktopProjectContext,
+  listDesktopSkills,
   readDesktopImageFileMeta,
   saveDesktopConnection,
   validateDesktopPastedImages
@@ -28,6 +32,7 @@ const __dirname = path.dirname(__filename)
 const selectedPaths = new Map()
 const selectedWorkspaces = new Map()
 const historySessions = new Map()
+let historyRevision = 0
 const rememberedWorkspaces = new Set()
 let repository
 let tray
@@ -280,6 +285,7 @@ ipcMain.handle('workspace:open-folder', async (event, workspace) => {
 })
 const targetSession = (event, payload) => {
   const session = manager.get(payload?.sessionKey)
+  if (manager.deleting.has(session.sessionKey)) throw new Error('会话正在删除')
   authorizeWorkspace(event.sender.id, session.workspace)
   return session
 }
@@ -297,6 +303,25 @@ ipcMain.handle('agent:load', async (event, payload) => {
   const session = targetSession(event, payload)
   return manager.load(session.sessionKey)
 })
+ipcMain.handle('agent:delete-session', async (event, payload) => {
+  if (quitting) throw new Error('应用正在退出')
+  const { sessionKey } = targetSession(event, payload)
+  await manager.remove(sessionKey, deleteDesktopSession)
+  historyRevision++
+  for (const index of historySessions.values()) index.delete(sessionKey)
+  if (pendingFocus === sessionKey) pendingFocus = null
+  if (repository.selectedKey === sessionKey) repository.selectedKey = 'home'
+  delete repository.drafts[sessionKey]
+  await repository.checkpoint([...manager.sessions.values()])
+})
+ipcMain.handle('agent:rename', async (event, payload) => {
+  if (quitting) throw new Error('应用正在退出')
+  const session = targetSession(event, payload)
+  if (!session.persisted) throw new Error('会话尚未保存，请稍后重试')
+  const metadata = await renameDesktopSession(session.workspace, session.id, payload.title)
+  manager.emit(session, { type: 'metadata', ...metadata })
+  await repository.checkpoint([...manager.sessions.values()])
+})
 ipcMain.handle('agent:branch', async (event, payload) => {
   if (quitting) throw new Error('应用正在退出')
   const source = targetSession(event, payload)
@@ -307,6 +332,23 @@ ipcMain.handle('agent:branch', async (event, payload) => {
   historySessions.get(event.sender.id)?.set(session.sessionKey, session.workspace)
   await repository.checkpoint([...manager.sessions.values()])
   return structuredClone(session)
+})
+ipcMain.handle('agent:mcp-action', (event, payload) => {
+  const session = targetSession(event, payload)
+  return manager.manageMcp(session.sessionKey, payload.name, payload.action)
+})
+ipcMain.handle('agent:project-context', (event, workspace) => {
+  const resolved = authorizeWorkspace(event.sender.id, workspace)
+  return readDesktopProjectContext(resolved)
+})
+ipcMain.handle('agent:skills', (event, workspace) => {
+  if (!workspace) return listDesktopSkills()
+  try {
+    const resolved = authorizeWorkspace(event.sender.id, workspace)
+    return listDesktopSkills(resolved, true)
+  } catch {
+    return listDesktopSkills()
+  }
 })
 ipcMain.handle('agent:warmup', (event, payload) => {
   const session = targetSession(event, payload)
@@ -331,7 +373,10 @@ ipcMain.handle('agent:send', async (event, payload) => {
   const text = typeof payload?.text === 'string' ? payload.text : ''
   const attachments = Array.isArray(payload?.attachments) ? payload.attachments : []
   const images = validateDesktopPastedImages(payload?.images)
-  if ((!text.trim() && !attachments.length && !images.length) || text.length > 50000) throw new Error('无效的任务描述')
+  const skills = Array.isArray(payload?.skills)
+    ? payload.skills.filter(item => typeof item === 'string' && item.trim()).map(item => item.trim())
+    : []
+  if ((!text.trim() && !attachments.length && !images.length && !skills.length) || text.length > 50000) throw new Error('无效的任务描述')
   const authorized = selectedPaths.get(event.sender.id)
   if (attachments.some(filePath => typeof filePath !== 'string' || !authorized?.has(path.resolve(filePath)))) throw new Error('附件需重新选择授权')
   const displayImages = images.map((image, index) => ({ name: image.name || `图片 ${index + 1}`, mediaType: image.mediaType, dataUrl: `data:${image.mediaType};base64,${image.data}` }))
@@ -339,14 +384,20 @@ ipcMain.handle('agent:send', async (event, payload) => {
     const meta = readDesktopImageFileMeta(filePath)
     if (meta?.dataUrl) displayImages.push({ name: meta.name, mediaType: meta.mediaType, dataUrl: meta.dataUrl })
   }
-  return manager.send(session.sessionKey, { text, attachments, images, displayImages, submissionId: payload.submissionId, rawDraft: payload.rawDraft })
+  return manager.send(session.sessionKey, { text, attachments, images, skills, displayImages, submissionId: payload.submissionId, rawDraft: payload.rawDraft })
 })
 ipcMain.handle('agent:cancel', (event, payload) => {
   const session = targetSession(event, payload)
   return manager.cancel(session.sessionKey, payload.runId)
 })
 ipcMain.handle('agent:history', async event => {
-  const history = await loadDesktopHistory()
+  // 删除与历史扫描并发时，旧索引不能重新注册已删除的会话。
+  let history
+  let revision
+  do {
+    revision = historyRevision
+    history = await loadDesktopHistory()
+  } while (revision !== historyRevision)
   historySessions.set(event.sender.id, new Map())
   return history.map(item => {
     try {

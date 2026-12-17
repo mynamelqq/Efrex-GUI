@@ -17,8 +17,12 @@ export function projectDesktopMessages(records: any[], timings = new Map<string,
   let legacyUser: Record<string, any> | undefined
   let startedAt = NaN
   for (const message of records) {
+    if (message.type === 'system' && message.subtype === 'compact_boundary') {
+      displayMessages.push({ role: 'compact', manual: message.compactMetadata?.trigger === 'manual' })
+      continue
+    }
     if (message.type !== 'user' && message.type !== 'assistant') continue
-    if (message.isMeta || message.isVisibleInTranscriptOnly) continue
+    if (message.isMeta || message.isVisibleInTranscriptOnly || message.isCompactSummary) continue
     const blocks = Array.isArray(message.message?.content) ? message.message.content : []
     if (message.type === 'user') {
       for (const block of blocks) {

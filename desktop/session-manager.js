@@ -4,6 +4,7 @@ import path from 'node:path'
 import { createWorkerTransport } from './worker-transport.js'
 import { activeStatuses, createSessionState, isUnstartedSession, reduceSessionEvent } from '../src/session-state.js'
 import { latestSessionDate } from '../src/session-order.js'
+import { compactInstructions } from '../src/compact-command.js'
 
 export function canonicalWorkspace(workspace) {
   return realpathSync.native(path.resolve(workspace))
@@ -19,6 +20,7 @@ export class SessionProcessManager {
   // 保留短暂离开后的会话进程，减少冷启动；满载时仍优先回收空闲进程。
   constructor({ loadHistory, transport = createWorkerTransport, maxWorkers = 6, idleMs = 10 * 60 * 1000, onChange = () => {} } = {}) {
     this.sessions = new Map()
+    this.deleting = new Set()
     this.workers = new Map()
     this.subscribers = new Set()
     this.submissions = new Map()
@@ -121,6 +123,25 @@ export class SessionProcessManager {
     await this.loads.get(key)
   }
 
+  async remove(key, deleteTranscript) {
+    const session = this.get(key)
+    if (activeStatuses.has(session.status)) throw new Error('请先结束当前任务')
+    if (this.deleting.has(key)) throw new Error('会话正在删除')
+    this.deleting.add(key)
+    if (this.warmupTarget === key) this.warmupTarget = null
+    try {
+      await this.loads.get(key)?.catch(() => {})
+      await this.retire(key)
+      if (session.persisted) await deleteTranscript(session.workspace, session.id)
+      this.sessions.delete(key)
+      for (const [id, submission] of this.submissions) {
+        if (submission.sessionKey === key) this.submissions.delete(id)
+      }
+    } finally {
+      this.deleting.delete(key)
+    }
+  }
+
   async send(key, payload) {
     if (this.closing) throw new Error('应用正在退出')
     if (typeof payload.submissionId !== 'string' || !payload.submissionId) throw new Error('缺少提交 ID')
@@ -132,24 +153,29 @@ export class SessionProcessManager {
     }
     const session = this.get(key)
     await this.ensureLoaded(key)
+    if (this.deleting.has(key) || !this.sessions.has(key)) throw new Error('会话正在删除')
     const accepted = this.submissions.get(payload.submissionId)
     if (accepted) {
       if (accepted.sessionKey !== key) throw new Error('提交 ID 已被其他会话使用')
       return accepted
     }
     if (activeStatuses.has(session.status)) throw new Error('当前会话正在执行或排队')
+    const instructions = compactInstructions(payload.text)
+    if (instructions !== null && !session.messages.length) throw new Error('暂无可压缩的上下文')
+    if (instructions !== null && (payload.attachments?.length || payload.images?.length)) throw new Error('压缩命令不接收附件')
     const result = { sessionKey: key, runId: randomUUID(), submissionId: payload.submissionId }
     this.submissions.set(payload.submissionId, result)
     const startedAt = Date.now()
-    const { text, attachments, images, rawDraft } = payload
+    const { text, attachments, images, skills, rawDraft } = payload
     session.pendingSubmission = {
-      text, startedAt,
+      text, startedAt, instructions,
       attachments: attachments?.slice(),
       images: images?.map(image => ({ ...image })),
+      skills: skills?.slice(),
       rawDraft: rawDraft && { text: rawDraft.text, attachments: rawDraft.attachments?.map(item => ({ ...item })) }
     }
     session.runId = result.runId
-    this.emit(session, { type: 'submitted', text: payload.text, attachments: payload.attachments, displayImages: payload.displayImages, date: new Date(startedAt).toISOString() })
+    this.emit(session, { type: 'submitted', manualCompact: instructions !== null, text: payload.text, attachments: payload.attachments, displayImages: payload.displayImages, date: new Date(startedAt).toISOString() })
     this.queue.push(key)
     void this.drain()
     return result
@@ -235,6 +261,7 @@ export class SessionProcessManager {
   }
 
   async warmup(key) {
+    if (this.deleting.has(key)) return false
     this.warmupTarget = key
     if (this.closing) return false
     const session = this.get(key)
@@ -273,9 +300,9 @@ export class SessionProcessManager {
       await handle.transport.command('set_permission_mode', { mode: session.permissionMode })
       if (session.runId !== runId || session.status !== 'starting') return
       this.emit(session, { type: 'status', status: 'running' })
-      const { text, attachments, images, startedAt } = session.pendingSubmission
+      const { text, attachments, images, skills, startedAt, instructions } = session.pendingSubmission
       session.pendingSubmission = null
-      await handle.transport.command('send', { text, attachments, images, startedAt, runId })
+      await handle.transport.command('send', { text, attachments, images, skills, startedAt, runId, compactInstructions: instructions })
     } catch (error) {
       if (session.runId !== runId || !activeStatuses.has(session.status)) return
       this.emit(session, { type: 'error', message: error.message })
@@ -307,6 +334,14 @@ export class SessionProcessManager {
     if (session.runId !== runId || !activeStatuses.has(session.status)) return
     this.emit(session, { type: type === 'permission' ? 'permission_resolved' : 'question_resolved', id: payload.id })
     this.emit(session, { type: 'status', status: session.permissionQueue.length || session.question ? 'waiting' : 'running' })
+  }
+
+  async manageMcp(key, name, action) {
+    const session = this.get(key)
+    if (activeStatuses.has(session.status) || !await this.warmup(key)) throw new Error('会话正忙')
+    const worker = this.workers.get(key)
+    if (!worker?.initialized || worker.retiring || activeStatuses.has(session.status)) throw new Error('会话正忙')
+    await worker.transport.command('mcp_action', { name, action })
   }
 
   async setPermissionMode(key, mode) {

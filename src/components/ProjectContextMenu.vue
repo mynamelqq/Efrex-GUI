@@ -6,7 +6,7 @@
         ref="menuRef"
         class="project-context-menu"
         role="menu"
-        aria-label="项目操作"
+        :aria-label="session ? '会话操作' : '项目操作'"
         :style="menuStyle"
         @contextmenu.prevent
       >
@@ -39,6 +39,7 @@ import Icon from './Icon.vue'
 
 const props = defineProps({
   project: { type: Object, default: null },
+  session: Object,
   x: { type: Number, default: 0 },
   y: { type: Number, default: 0 },
   collapsed: Boolean,
@@ -50,7 +51,15 @@ const emit = defineEmits(['close', 'action'])
 const menuRef = ref(null)
 const position = ref({ top: 0, left: 0 })
 
-const menuItems = computed(() => [
+const menuItems = computed(() => props.session ? [
+  { id: 'rename', label: '重命名', icon: 'pencil' },
+  { id: 'toggle-pin', label: props.pinned ? '取消置顶' : '置顶', icon: 'pin', shortcut: 'P' },
+  props.session.unread
+    ? { id: 'mark-read', label: '标记为已读', icon: 'check' }
+    : { id: 'mark-unread', label: '标记为未读', icon: 'mail' },
+  { divider: true },
+  { id: 'delete', label: '删除会话', icon: 'trash', danger: true }
+] : [
   { id: 'new-task', label: '新建任务', icon: 'new-task', shortcut: 'N' },
   { id: 'toggle-collapse', label: props.collapsed ? '展开任务' : '折叠任务', icon: props.collapsed ? 'project-folder-open' : 'project-folder' },
   { id: 'toggle-pin', label: props.pinned ? '取消置顶' : '置顶', icon: 'pin', shortcut: 'P' },
@@ -63,7 +72,7 @@ const menuItems = computed(() => [
 
 const selectItem = item => {
   if (!props.project) return
-  emit('action', { id: item.id, project: props.project })
+  emit('action', { id: item.id, project: props.project, session: props.session })
   emit('close')
 }
 
@@ -128,7 +137,7 @@ const detachListeners = () => {
   window.removeEventListener('blur', handleWindowBlur)
 }
 
-watch(() => [props.project?.workspace, props.x, props.y], ([workspace]) => {
+watch(() => [props.project?.workspace, props.session?.id, props.x, props.y], ([workspace]) => {
   if (workspace) {
     attachListeners()
     void updatePosition()

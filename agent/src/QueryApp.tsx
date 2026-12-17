@@ -38,7 +38,8 @@ import { resetCostState, switchSession } from './bootstrap/state.js';
 import { stringWidth } from './ink/stringWidth.js';
 import {
 	createFileStateCacheWithSizeLimit,
-	READ_FILE_STATE_CACHE_SIZE
+	READ_FILE_STATE_CACHE_SIZE,
+	restoreReadFileState
 } from './utils/fileStateCache.js';
 import {
 	selectableUserMessagesFilter,
@@ -2773,7 +2774,11 @@ export default function QueryApp({
 				// void updateSessionName(log.agentName);
 
 				// Restore read file state from the message history
-				// restoreReadFileState(messages, log.projectPath ?? getOriginalCwd());
+				restoreReadFileState(
+					readFileStateRef.current,
+					messages,
+					log.projectPath ?? getOriginalCwd()
+				);
 
 				// Clear any active loading state (no queryId since we're not in a query)
 				loadingStartTimeRef.current = null;

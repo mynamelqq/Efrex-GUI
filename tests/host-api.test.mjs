@@ -4,7 +4,46 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { createDesktopBranch } from '../dist/agent-host.mjs'
+import { createDesktopBranch, readDesktopProjectContext, renameDesktopSession, deleteDesktopSession } from '../dist/agent-host.mjs'
+
+test('project preview reads instructions and base prompt without session state', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'efrex-preview-'))
+  const previous = process.env.Efrex_CONFIG_DIR
+  process.env.Efrex_CONFIG_DIR = root
+  try {
+    const project = path.join(root, 'app')
+    mkdirSync(path.join(project, '.efrex', 'skills', 'demo'), { recursive: true })
+    mkdirSync(path.join(project, '.efrex', 'skills', 'hidden'), { recursive: true })
+    mkdirSync(path.join(project, '.efrex', 'skills', 'manual'), { recursive: true })
+    mkdirSync(path.join(project, '.efrex', 'skills', 'cond'), { recursive: true })
+    writeFileSync(path.join(root, 'Efrex.md'), 'User')
+    writeFileSync(path.join(root, 'AGENTS.md'), 'Parent')
+    writeFileSync(path.join(project, 'AGENTS.md'), '---\ntitle: note\n---\n# Project\n<!--hidden-->')
+    writeFileSync(path.join(project, '.efrex', 'AGENTS.md'), 'Nested')
+    writeFileSync(path.join(project, 'AGENTS.local.md'), 'Local')
+    writeFileSync(path.join(project, '.efrex', 'skills', 'demo', 'SKILL.md'), '---\ndescription: Demo skill\n---\nBody')
+    writeFileSync(path.join(project, '.efrex', 'skills', 'hidden', 'SKILL.md'), '---\ndescription: Model only\nuser-invocable: false\n---\nBody')
+    writeFileSync(path.join(project, '.efrex', 'skills', 'manual', 'SKILL.md'), '---\ndescription: Manual only\ndisable-model-invocation: true\n---\nBody')
+    writeFileSync(path.join(project, '.efrex', 'skills', 'cond', 'SKILL.md'), '---\ndescription: Conditional\npaths: src/**\n---\nBody')
+    const result = await readDesktopProjectContext(project)
+    assert.deepEqual(result.files.filter(file => file.path.startsWith(root)).map(file => file.preview),
+      ['User', 'Parent', 'Project', 'Nested', 'Local'])
+    assert.equal(result.instructions, result.files.reduce((sum, file) => sum + file.tokens, 0))
+    assert.equal(result.skills, result.skillItems.reduce((sum, skill) => sum + skill.tokens, 0))
+    assert.ok(result.skillItems.some(skill => skill.name === 'verify' && skill.source === 'bundled'))
+    assert.ok(result.skillItems.some(skill => skill.name === 'demo' && skill.source === 'projectSettings'))
+    assert.ok(result.skillItems.some(skill => skill.name === 'hidden'))
+    assert.ok(!result.skillItems.some(skill => skill.name === 'manual'))
+    assert.ok(!result.skillItems.some(skill => skill.name === 'cond'))
+    assert.ok(result.prompt > 0)
+    assert.equal(result.capacity, undefined)
+    assert.equal(result.model, undefined)
+  } finally {
+    if (previous === undefined) delete process.env.Efrex_CONFIG_DIR
+    else process.env.Efrex_CONFIG_DIR = previous
+    rmSync(root, { recursive: true, force: true })
+  }
+})
 import { restoreConversation } from '../src/conversation.js'
 import { loadDesktopHistory, loadDesktopSession, readDesktopConnection, saveDesktopConnection, isDesktopWorkspaceTrusted, trustDesktopWorkspace } from '../dist/agent-host.mjs'
 
@@ -104,6 +143,20 @@ test('main-process history reads CLI project transcripts without a worker', asyn
     assert.equal(history[0].id, sessionId)
     assert.equal(history[0].workspace, workspace)
     assert.equal(history[0].title, '检查项目')
+    await assert.rejects(renameDesktopSession(workspace, sessionId, '  '), /会话名称/)
+    await assert.rejects(renameDesktopSession(configDir, sessionId, '其他项目'), /找不到/)
+    await renameDesktopSession(workspace, sessionId, '第一次改名')
+    await renameDesktopSession(workspace, sessionId, '  第二次改名  ')
+    assert.equal((await loadDesktopHistory())[0].title, '第二次改名')
+    const lines = readFileSync(path.join(projectDir, `${sessionId}.jsonl`), 'utf8').trimEnd().split('\n')
+    assert.deepEqual(lines.map(line => JSON.parse(line)).slice(0, 3), transcript)
+    assert.equal(lines.length, 5)
+    await assert.rejects(deleteDesktopSession(configDir, sessionId), /找不到/)
+    await assert.rejects(deleteDesktopSession(workspace, '../invalid'), /无效/)
+    assert.equal((await loadDesktopHistory()).length, 1)
+    await deleteDesktopSession(workspace, sessionId)
+    assert.deepEqual(await loadDesktopHistory(), [])
+    assert.equal(readFileSync(path.join(projectDir, 'invalid.jsonl'), 'utf8'), JSON.stringify(transcript[2]))
   } finally {
     if (previous === undefined) delete process.env.Efrex_CONFIG_DIR
     else process.env.Efrex_CONFIG_DIR = previous

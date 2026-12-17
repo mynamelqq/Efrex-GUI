@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { startAgent, stopAgent } from './test-client.ts'
+import { commandAgent, startAgent, stopAgent } from './test-client.ts'
 
 test('project MCP config changes refresh desktop tools', async () => {
   const workspace = mkdtempSync(path.join(tmpdir(), 'efrex-mcp-reload-test-'))
@@ -14,6 +14,8 @@ test('project MCP config changes refresh desktop tools', async () => {
   const mcpFile = path.join(workspace, '.mcp.json')
   writeFileSync(mcpFile, JSON.stringify({ mcpServers: {} }))
   const previous = process.env.Efrex_CONFIG_DIR
+  const previousGlobal = process.env.CONFIG_DIR
+  process.env.CONFIG_DIR = workspace
   process.env.Efrex_CONFIG_DIR = workspace
   const events: any[] = []
   let finishAdded: () => void
@@ -42,6 +44,14 @@ test('project MCP config changes refresh desktop tools', async () => {
     writeFileSync(mcpFile, JSON.stringify({ mcpServers: { fixture: { command: process.execPath, args: [script] } } }))
     await deadline(added, 'MCP added')
     expect(events.some(event => event.type === 'mcp_snapshot' && event.tools.some((name: string) => name.includes('ping')))).toBe(true)
+    for (const action of ['disable', 'enable', 'reconnect']) {
+      const start = events.length
+      await commandAgent(webContents.id, 'mcp_action', { name: 'fixture', action })
+      const snapshot = events.slice(start).findLast(event => event.type === 'mcp_snapshot')
+      expect(events.slice(start).filter(event => event.type === 'error')).toEqual([])
+      expect(snapshot?.servers.find((server: any) => server.name === 'fixture')?.status).toBe(action === 'disable' ? 'disabled' : 'connected')
+      expect(snapshot.tools.some((name: string) => name.includes('ping'))).toBe(action !== 'disable')
+    }
     writeFileSync(mcpFile, JSON.stringify({ mcpServers: { fixture: { command: process.execPath, args: [script], env: { FIXTURE_TOOL: 'pong' } } } }))
     await deadline(updated, 'MCP updated')
     expect(events.filter(event => event.type === 'mcp_snapshot').at(-1).tools.some((name: string) => name.includes('pong'))).toBe(true)
@@ -50,8 +60,10 @@ test('project MCP config changes refresh desktop tools', async () => {
     expect(events.filter(event => event.type === 'mcp_snapshot').at(-1).tools.some((name: string) => name.startsWith('mcp__fixture__'))).toBe(false)
   } finally {
     await stopAgent(webContents.id)
+    if (previousGlobal === undefined) delete process.env.CONFIG_DIR
+    else process.env.CONFIG_DIR = previousGlobal
     if (previous === undefined) delete process.env.Efrex_CONFIG_DIR
     else process.env.Efrex_CONFIG_DIR = previous
     rmSync(workspace, { recursive: true, force: true })
   }
-})
+}, 30000)

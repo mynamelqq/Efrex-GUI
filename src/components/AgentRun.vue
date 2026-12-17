@@ -11,7 +11,8 @@
       :aria-expanded="!!message.thinkingExpanded"
       @click="toggleExpanded"
     >
-      <span class="run-label" :title="runLabel">{{ heading }}</span>
+      <CompactionStatus v-if="compacting" status="running" inline />
+      <span v-else class="run-label" :title="runLabel">{{ heading }}</span>
       <Icon name="chevron-right" class="run-chevron" :class="{ expanded: message.thinkingExpanded }" />
     </button>
     <span
@@ -19,7 +20,8 @@
       class="agent-run-toggle is-static"
       :class="{ running: message.status === 'running' }"
     >
-      <span class="run-label" :title="runLabel">{{ heading }}</span>
+      <CompactionStatus v-if="compacting" status="running" inline />
+      <span v-else class="run-label" :title="runLabel">{{ heading }}</span>
     </span>
     <div v-if="hasSteps" class="accordion-panel" :class="{ 'is-open': message.thinkingExpanded }" :aria-hidden="!message.thinkingExpanded" :inert="!message.thinkingExpanded">
       <div class="accordion-inner">
@@ -41,6 +43,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import Icon from './Icon.vue'
+import CompactionStatus from './CompactionStatus.vue'
 import MarkdownMessage from './MarkdownMessage.vue'
 import TaskListV2 from '../../agent/src/components/TaskListV2.vue'
 import ToolActivityGroup from './ToolActivityGroup.vue'
@@ -101,6 +104,7 @@ watch([() => props.message.status, activeRunningSummary], ([status, summary], _,
   onCleanup(() => clearTimeout(timer))
 }, { immediate: true })
 
+const compacting = computed(() => props.message.compaction === 'running')
 const runLabel = computed(() => {
   if (props.message.status === 'running') {
     return displayedTool.value || fallbackRunningLabel.value

@@ -52,7 +52,7 @@ export type CompactProgressEvent =
 			hookType: 'pre_compact' | 'post_compact' | 'session_start';
 	  }
 	| { type: 'compact_start' }
-	| { type: 'compact_end' };
+	| { type: 'compact_end'; failed?: boolean };
 
 export type SetToolJSXFn = (
 	args:
@@ -191,6 +191,7 @@ export type Tool<
 			tools: Tools;
 		}
 	): Promise<string>;
+	prompt?(): Promise<string>;
 	checkPermissions(
 		input: z.infer<Input>,
 		context: ToolUseContext

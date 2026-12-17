@@ -697,6 +697,10 @@ let configCacheMisses = 0
 let globalConfigWriteCount = 0
 // Tracking for config file operations (telemetry)
 let lastReadFileStats: { mtime: number; size: number } | null = null
+export function invalidateGlobalConfigCache(): void {
+  globalConfigCache = { config: null, mtime: 0 }
+  lastReadFileStats = null
+}
 export const CONFIG_WRITE_DISPLAY_THRESHOLD = 20
 // Write-through: what we just wrote IS the new config. cache.mtime overshoots
 // the file's real mtime (Date.now() is recorded after the write) so the

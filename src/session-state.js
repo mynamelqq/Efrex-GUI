@@ -10,6 +10,7 @@ export function createSessionState(metadata) {
     ...metadata, status: 'idle', runId: null, seq: 0, messages: [], tasks: [],
     permissionQueue: [], questionQueue: [], question: null, answerValues: {}, error: '',
     permissionMode: 'default', model: '', loaded: false, unread: false,
+    contextUsage: null, mcpServers: [], mcpLoading: true, mcpError: false, skills: null,
     draft: '', attachments: [], queuedMessages: [], scrollTop: 0, autoScroll: false
   }
 }
@@ -28,12 +29,42 @@ export function reduceSessionEvent(session, envelope) {
     session.runId = envelope.runId
     session.status = 'queued'
     session.error = ''
+    if (payload.manualCompact) {
+      session.messages.push({ role: 'compact', status: 'running' })
+      return true
+    }
     const submittedAt = Date.parse(payload.date)
     session.messages.push({ role: 'user', content: payload.text, attachments: payload.attachments || [], images: payload.displayImages || [] }, createAssistant(Number.isFinite(submittedAt) ? submittedAt : Date.now()))
     session.loaded = true
     session.title = session.title || payload.text.split('\n')[0].slice(0, 80) || '图片分析'
   }
   if (payload.type === 'status') session.status = payload.status
+  if (payload.type === 'context_usage') {
+    const { used, capacity, threshold } = payload
+    session.contextUsage = { used, capacity, threshold }
+  }
+  if (payload.type === 'mcp_loading') {
+    session.mcpServers = []
+    session.mcpLoading = true
+    session.mcpError = false
+  }
+  if (payload.type === 'mcp') {
+    session.mcpServers = session.mcpServers.filter(server => server.name !== payload.server)
+    session.mcpServers.push({ name: payload.server, status: payload.status, tools: payload.tools })
+  }
+  if (payload.type === 'mcp_snapshot') {
+    session.mcpServers = payload.servers.map(server => ({
+      ...server, tools: session.mcpServers.find(item => item.name === server.name)?.tools || []
+    }))
+    session.mcpLoading = false
+  }
+  if (payload.type === 'mcp_error') {
+    session.mcpError = true
+    session.mcpLoading = false
+  }
+  if (payload.type === 'skills') {
+    session.skills = Array.isArray(payload.skills) ? payload.skills : []
+  }
   if (payload.type === 'storage_error') session.error = payload.message
   if (payload.type === 'ready' || payload.type === 'settings') {
     session.model = payload.model || session.model
@@ -52,6 +83,7 @@ export function reduceSessionEvent(session, envelope) {
     session.loaded = true
   }
   if (payload.type === 'event' || ['reasoning', 'text', 'step_start', 'tool_call', 'tool_result', 'attachment_loading', 'attachment_loaded'].includes(payload.type)) {
+    if (session.messages.at(-1)?.role === 'compact') return true
     if (session.messages.at(-1)?.role !== 'assistant') session.messages.push(createAssistant())
     applyAgentEvent(session.messages.at(-1), payload)
   }
@@ -75,6 +107,10 @@ export function reduceSessionEvent(session, envelope) {
     const assistant = session.messages.at(-1)
     if (assistant?.status === 'running') {
       const status = payload.type === 'exit' ? 'error' : payload.type
+      if (assistant.role === 'compact') {
+        assistant.status = status
+        return true
+      }
       const endedAt = payload.endedAt ?? (Date.parse(payload.date) || Date.now())
       finishAssistant(assistant, status, endedAt, payload.usage, payload)
     }

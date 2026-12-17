@@ -63,9 +63,12 @@
             @mouseenter="$emit('hover-session', { event: $event, project, session })"
             @mouseleave="$emit('cancel-hover')"
             @mousedown="$emit('cancel-hover')"
-            @contextmenu="$emit('cancel-hover')"
+            @contextmenu.prevent.stop="$emit('open-menu', { event: $event, project, session })"
           >
             <span class="session-link-title">{{ sessionDisplayTitle(session) }}</span>
+            <span v-if="session.pinned" class="session-pin" role="img" aria-label="已置顶" title="已置顶">
+              <Icon name="pin" />
+            </span>
             <span
               v-if="['queued', 'starting', 'running', 'waiting'].includes(session.status) || session.unread"
               class="session-indicator"
@@ -140,7 +143,7 @@ const sessionStatusLabel = session => ({
   running: '运行中',
   queued: '排队中',
   waiting: '待处理'
-}[session.status] || '有新进展')
+}[session.status] || '未读')
 
 const sessionDisplayTitle = session => (
   props.activeSessionId === session.id && props.workspace === props.project.workspace

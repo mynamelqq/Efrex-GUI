@@ -108,6 +108,7 @@ export async function compactConversation(
   isAutoCompact: boolean = false,
   recompactionInfo?: RecompactionInfo,
 ): Promise<CompactionResult> {
+  let failed = true
   try {
     if (messages.length === 0) {
       throw new Error(ERROR_MESSAGE_NOT_ENOUGH_MESSAGES)
@@ -252,6 +253,7 @@ export async function compactConversation(
       .filter(Boolean)
       .join('\n')
 
+    failed = false
     return {
       boundaryMarker,
       summaryMessages,
@@ -262,13 +264,10 @@ export async function compactConversation(
       truePostCompactTokenCount,
       compactionUsage,
     }
-  } catch (error) {
-
-    throw error
   } finally {
     context.setStreamMode?.('requesting')
     context.setResponseLength?.(() => 0)
-    context.onCompactProgress?.({ type: 'compact_end' })
+    context.onCompactProgress?.({ type: 'compact_end', failed })
 
   }
 }

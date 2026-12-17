@@ -1,38 +1,50 @@
 <template>
   <aside v-show="open" class="sidebar" aria-label="任务导航">
     <div class="sidebar-body">
+      <SidebarHeader
+        ref="headerRef"
+        v-model:filter-mode="filterMode"
+        :search-open="searchOpen"
+        @toggle-search="toggleSearch"
+        @expand-all="expandAllProjects"
+        @collapse-all="collapseAllProjects"
+        @open-settings="$emit('open-settings')"
+      />
+
+      <div v-if="searchOpen" class="sidebar-search sidebar-header-search">
+        <Icon name="search" />
+        <input
+          ref="searchInputRef"
+          v-model.trim="searchQuery"
+          type="text"
+          placeholder="筛选项目或任务"
+          aria-label="筛选项目或任务"
+          @keydown.esc.stop="toggleSearch"
+        />
+        <button type="button" aria-label="关闭搜索" title="关闭搜索" @click="toggleSearch">
+          <Icon name="close" />
+        </button>
+      </div>
+
       <div class="sidebar-actions">
         <button type="button" class="sidebar-action new-task" @click="$emit('new-chat')">
           <Icon name="new-task" />
           <span>新任务</span>
         </button>
-        <button
-          v-if="!searchOpen"
-          ref="searchButtonRef"
-          type="button"
-          class="sidebar-action"
-          @click="toggleSearch"
-        >
-          <Icon name="search" />
-          <span>搜索任务</span>
-        </button>
-        <div v-else class="sidebar-search">
-          <Icon name="search" />
-          <input
-            ref="searchInputRef"
-            v-model.trim="searchQuery"
-            type="text"
-            placeholder="筛选项目或任务"
-            aria-label="筛选项目或任务"
-            @keydown.esc.stop="toggleSearch"
-          />
-          <button type="button" aria-label="关闭搜索" title="关闭搜索" @click="toggleSearch">
-            <Icon name="close" />
-          </button>
-        </div>
         <button type="button" class="sidebar-action" title="打开项目目录" @click="$emit('select-workspace')">
           <Icon name="folder-plus" />
           <span>打开项目</span>
+        </button>
+        <button type="button" class="sidebar-action" title="查看项目技能与上下文" @click="openSkillsContext">
+          <Icon name="skill" />
+          <span>技能与上下文</span>
+        </button>
+      </div>
+
+      <div v-if="filterMode !== 'all'" class="sidebar-filter-bar">
+        <span>筛选：{{ filterLabel }}</span>
+        <button type="button" aria-label="清除筛选" title="清除筛选" @click="filterMode = 'all'">
+          <Icon name="close" />
         </button>
       </div>
 
@@ -67,7 +79,7 @@
                   pinned
                   :collapsed="collapsed.has(project.workspace)"
                   :expanded="expanded.has(project.workspace)"
-                  :menu-open="contextMenu?.project?.workspace === project.workspace"
+                  :menu-open="!contextMenu?.session && contextMenu?.project?.workspace === project.workspace"
                   :active-session-id="activeSessionId"
                   :active-new-session="activeNewSession"
                   :active-title="activeTitle"
@@ -77,7 +89,7 @@
                   @toggle-expanded="toggleExpanded"
                   @new-project-task="$emit('new-project-task', $event)"
                   @resume="$emit('resume', $event)"
-                  @open-menu="openProjectMenu($event.event, $event.project)"
+                  @open-menu="openProjectMenu"
                   @toggle-menu="toggleProjectMenu($event.event, $event.project)"
                   @hover-project="scheduleHoverCard($event.event, $event.project)"
                   @hover-session="scheduleSessionHoverCard($event.event, $event.project, $event.session)"
@@ -116,7 +128,7 @@
                 :project="project"
                 :collapsed="collapsed.has(project.workspace)"
                 :expanded="expanded.has(project.workspace)"
-                :menu-open="contextMenu?.project?.workspace === project.workspace"
+                :menu-open="!contextMenu?.session && contextMenu?.project?.workspace === project.workspace"
                 :active-session-id="activeSessionId"
                 :active-new-session="activeNewSession"
                 :active-title="activeTitle"
@@ -126,14 +138,14 @@
                 @toggle-expanded="toggleExpanded"
                 @new-project-task="$emit('new-project-task', $event)"
                 @resume="$emit('resume', $event)"
-                @open-menu="openProjectMenu($event.event, $event.project)"
+                @open-menu="openProjectMenu"
                 @toggle-menu="toggleProjectMenu($event.event, $event.project)"
                 @hover-project="scheduleHoverCard($event.event, $event.project)"
                 @hover-session="scheduleSessionHoverCard($event.event, $event.project, $event.session)"
                 @cancel-hover="cancelHoverCard"
               />
               <div v-if="!filteredProjects.length" class="sidebar-empty">
-                {{ searchQuery ? '未找到匹配项' : '选择项目目录开始运行' }}
+                {{ searchQuery || filterMode !== 'all' ? '未找到匹配项' : '选择项目目录开始运行' }}
               </div>
             </div>
           </div>
@@ -143,14 +155,19 @@
       <button
         type="button"
         class="sidebar-profile"
-        aria-label="模型连接"
-        title="模型连接"
-        @click="$emit('open-settings')"
+        aria-label="Efrex 菜单"
+        popovertarget="profile-menu"
       >
         <span class="sidebar-avatar" aria-hidden="true">E</span>
         <span>Efrex</span>
         <Icon name="settings" />
       </button>
+      <div id="profile-menu" popover>
+        <button class="sidebar-action" popovertarget="profile-menu" popovertargetaction="hide" @click="$emit('open-settings')"><Icon name="settings" />设置</button>
+        <button class="sidebar-action" disabled><Icon name="info" />关于我们</button>
+        <button class="sidebar-action" disabled><Icon name="personalize" />个性化</button>
+        <button class="sidebar-action" disabled><Icon name="help" />帮助</button>
+      </div>
     </div>
 
     <ProjectHoverCard
@@ -159,10 +176,11 @@
     />
     <ProjectContextMenu
       :project="contextMenu?.project || null"
+      :session="contextMenu?.session"
       :x="contextMenu?.x || 0"
       :y="contextMenu?.y || 0"
       :collapsed="contextMenu ? collapsed.has(contextMenu.project.workspace) : false"
-      :pinned="contextMenu ? pinned.has(contextMenu.project.workspace) : false"
+      :pinned="contextMenu?.session ? contextMenu.session.pinned : pinned.has(contextMenu?.project.workspace)"
       @close="closeProjectMenu"
       @action="handleProjectMenuAction"
     />
@@ -174,6 +192,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import ProjectHoverCard from './ProjectHoverCard.vue'
 import ProjectContextMenu from './ProjectContextMenu.vue'
+import SidebarHeader from './SidebarHeader.vue'
 import SidebarProjectItem from './SidebarProjectItem.vue'
 import { buildSessionProjects, syncProjectOrder } from '../session-order.js'
 import { isUnstartedSession } from '../session-state.js'
@@ -184,6 +203,7 @@ const PROJECT_ORDER_STORAGE_KEY = 'efrex:project-order'
 const HOVER_DELAY_MS = 450
 
 const props = defineProps({
+  pinnedSessions: { type: Array, default: () => [] },
   sessions: { type: Array, default: () => [] },
   historySessions: { type: Array, default: () => [] },
   activeSessionId: { type: String, default: null },
@@ -195,6 +215,7 @@ const props = defineProps({
 
 const emit = defineEmits([
   'resume',
+  'session-action',
   'new-chat',
   'select-workspace',
   'open-settings',
@@ -220,10 +241,17 @@ const pinned = ref(readPinnedWorkspaces())
 const projectOrder = ref(readStoredWorkspaces(PROJECT_ORDER_STORAGE_KEY))
 const pinnedCollapsed = ref(false)
 const projectsCollapsed = ref(false)
-const searchButtonRef = ref(null)
+const headerRef = ref(null)
+const filterMode = ref('all')
 const searchOpen = ref(false)
 const searchQuery = ref('')
 const searchInputRef = ref(null)
+
+const ACTIVE_STATUSES = new Set(['queued', 'starting', 'running', 'waiting'])
+const filterLabel = computed(() => ({
+  active: '仅进行中',
+  pinned: '仅已置顶'
+}[filterMode.value] || ''))
 
 const hoveredItem = ref(null)
 const hoverAnchorRect = ref(null)
@@ -290,10 +318,11 @@ const scheduleSessionHoverCard = (event, project, session) => {
   })
 }
 
-const openProjectMenu = (event, project) => {
+const openProjectMenu = ({ event, project, session }) => {
   cancelHoverCard()
   contextMenu.value = {
     project,
+    session,
     x: event.clientX,
     y: event.clientY
   }
@@ -332,9 +361,11 @@ const togglePin = workspace => {
   } catch {}
 }
 
-const handleProjectMenuAction = async ({ id, project }) => {
+const handleProjectMenuAction = async ({ id, project, session }) => {
   if (!project?.workspace) return
-  if (id === 'new-task') {
+  if (session) {
+    emit('session-action', { id, session })
+  } else if (id === 'new-task') {
     emit('new-project-task', project.workspace)
   } else if (id === 'toggle-collapse') {
     toggleProject(project.workspace)
@@ -368,10 +399,26 @@ const toggleSearch = () => {
   searchOpen.value = !searchOpen.value
   if (!searchOpen.value) {
     searchQuery.value = ''
-    nextTick(() => searchButtonRef.value?.focus())
+    nextTick(() => headerRef.value?.focusSearchButton())
     return
   }
   nextTick(() => searchInputRef.value?.focus())
+}
+
+const expandAllProjects = () => {
+  collapsed.value = new Set()
+  pinnedCollapsed.value = false
+  projectsCollapsed.value = false
+}
+
+const collapseAllProjects = () => {
+  collapsed.value = new Set(projects.value.map(project => project.workspace))
+}
+
+const openSkillsContext = () => {
+  const target = props.workspace || projects.value[0]?.workspace || ''
+  if (target) emit('open-project-settings', target)
+  else emit('open-settings')
 }
 
 const toggleExpanded = workspace => {
@@ -388,7 +435,7 @@ const toggleProject = workspace => {
   collapsed.value = next
 }
 
-const rawProjects = computed(() => buildSessionProjects(props.historySessions, props.sessions, props.workspace))
+const rawProjects = computed(() => buildSessionProjects(props.historySessions, props.sessions, props.workspace, props.pinnedSessions))
 
 watch(rawProjects, value => {
   const { order } = syncProjectOrder(value, projectOrder.value, workspaceKey)
@@ -403,9 +450,18 @@ const projects = computed(() => syncProjectOrder(rawProjects.value, projectOrder
 
 const filteredProjects = computed(() => {
   const q = searchQuery.value.toLowerCase()
-  if (!q) return projects.value
   return projects.value
     .map(project => {
+      if (filterMode.value === 'pinned' && !pinned.value.has(project.workspace)) {
+        const pinnedItems = project.sessions.filter(s => s.pinned)
+        if (!pinnedItems.length) return null
+        project = { ...project, sessions: pinnedItems }
+      } else if (filterMode.value === 'active') {
+        const activeItems = project.sessions.filter(s => ACTIVE_STATUSES.has(s.status))
+        if (!activeItems.length) return null
+        project = { ...project, sessions: activeItems }
+      }
+      if (!q) return project
       if (project.name.toLowerCase().includes(q)) return project
       const matched = project.sessions.filter(s => (s.title || '').toLowerCase().includes(q))
       return matched.length ? { ...project, sessions: matched } : null

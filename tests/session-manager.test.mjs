@@ -32,6 +32,44 @@ function fixture({ workerReady = Promise.resolve(), ...options } = {}) {
   return { manager, processes, peak: () => peak }
 }
 
+import { createProjectContextCache } from '../src/project-context-cache.js'
+
+test('visible projects preload before selection and share pending and completed reads', async () => {
+  const requests = []
+  const cache = createProjectContextCache({
+    workspaceTrustStatus: async path => ({ trusted: path !== 'private' }),
+    projectContext: async path => {
+      requests.push(path)
+      return { path }
+    }
+  })
+  cache.preload(['first', 'second', 'private'].map(workspace => ({ workspace })))
+  await Promise.resolve()
+  assert.deepEqual(requests, ['first', 'second'])
+  const result = await cache.read('second')
+  assert.equal(cache.peek('second'), result)
+  assert.equal(await cache.read('second'), result)
+  assert.equal(await cache.read('private'), null)
+  assert.equal(requests.length, 2)
+})
+
+test('deletion rejects running sessions and retires only the selected idle worker', async () => {
+  const { manager, processes } = fixture()
+  try {
+    const target = manager.create(process.cwd(), randomUUID(), true)
+    const other = manager.create(process.cwd())
+    await manager.warmup(target.sessionKey)
+    await manager.send(other.sessionKey, payload('keep working'))
+    await assert.rejects(manager.remove(other.sessionKey, () => assert.fail()), /结束当前任务/)
+    await assert.rejects(manager.remove(target.sessionKey, async () => { throw new Error('locked') }), /locked/)
+    assert.equal(manager.get(target.sessionKey), target)
+    assert.equal(processes.get(target.sessionKey).stopped, true)
+    await manager.remove(target.sessionKey, async (workspace, id) => assert.equal(id, target.id))
+    assert.ok(!manager.sessions.has(target.sessionKey))
+    assert.equal(manager.get(other.sessionKey), other)
+  } finally { await manager.shutdown() }
+})
+
 test('one unfinished conversation per project is reused until its first submission', async () => {
   const { manager, processes } = fixture()
   try {
@@ -48,7 +86,7 @@ test('one unfinished conversation per project is reused until its first submissi
 })
 
 test('four isolated workers, FIFO queue, waiting occupies a slot and navigation creates no process', async () => {
-  const { manager, processes, peak } = fixture()
+  const { manager, processes, peak } = fixture({ maxWorkers: 4 })
   try {
     const sessions = Array.from({ length: 6 }, () => manager.create(process.cwd()))
     await manager.load(sessions[0].sessionKey)

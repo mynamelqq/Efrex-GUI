@@ -31,6 +31,7 @@ void (async () => {
     return { draft, text: document.querySelector('.chat-compose textarea')?.value, invalidCount: document.querySelectorAll('.attachment-chip .attachment-reselect').length, active: snapshot.sessions.some(session => ['queued', 'starting', 'running', 'waiting'].includes(session.status)) }
   })()`)
   assert.equal(restored.text, '历史草稿')
+  assert.equal(await win.webContents.executeJavaScript("document.querySelector('.chat-header-title h2')?.textContent"), '更名后的会话')
   assert.equal(restored.draft.attachments[0].kind, 'image')
   assert.ok(restored.draft.attachments[0].base64)
   assert.equal(restored.draft.attachments[1].needsReauthorize, true)

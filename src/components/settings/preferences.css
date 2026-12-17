@@ -1,0 +1,674 @@
+.preferences {
+  --instruction: #4e7ea8;
+  --skill: #5a9673;
+  --prompt: #8478a6;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 左侧设置导航：轻量化尺寸与柔和层次 */
+.preferences nav {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: 228px;
+  padding: 8px 10px 14px;
+}
+
+.preferences nav button,
+.preferences .more {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 0 10px;
+  min-height: 32px;
+  background: transparent;
+  border-radius: 8px;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--text);
+  transition: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+}
+
+.preferences nav button span,
+.preferences .ctx-row-path {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.preferences .icon {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.6;
+}
+
+.preferences nav button .icon {
+  color: var(--muted);
+  transition: color var(--duration-fast) var(--ease);
+}
+
+.preferences nav button:hover,
+.preferences .more:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.preferences nav button:hover .icon,
+.preferences nav button.selected .icon {
+  color: var(--text);
+}
+
+.preferences nav button.selected {
+  background: #eaecef;
+  color: var(--text);
+  font-weight: 550;
+}
+
+.preferences nav > button:first-child {
+  margin-bottom: 18px;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.preferences .project-list,
+.preferences .main {
+  overflow: auto;
+}
+
+.preferences .project-list button {
+  margin-bottom: 2px;
+}
+
+.preferences .more {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.preferences section > .more {
+  justify-content: center;
+}
+
+.preferences .page {
+  width: min(100% - 72px, 720px);
+  margin: auto;
+  padding: 48px 0 84px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  container-type: inline-size;
+}
+
+.preferences h1 {
+  margin: 0;
+  font-size: 27px;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+  font-weight: 600;
+}
+
+.preferences h2 {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  margin: 38px 0 15px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.preferences h2 small {
+  padding: 1px 7px;
+  background: #f2f3f4;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.preferences h3 {
+  margin: 18px 10px 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.preferences .project-path {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 7px 0 0;
+  color: var(--soft);
+  line-height: 1.6;
+  font-size: 13px;
+}
+
+.preferences .project-path .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.preferences .settings-form {
+  gap: 0;
+  border-top: 1px solid var(--line);
+}
+
+.preferences .settings-form label {
+  grid-template-columns: 1fr minmax(0, 65%);
+  align-items: center;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+  color: var(--text);
+}
+
+.preferences .settings-form input,
+.preferences .settings-form select {
+  background: #f6f7f8;
+  border: 0;
+  border-radius: 9px;
+  font-size: 13px;
+  padding: 0 13px;
+}
+
+.preferences .settings-location {
+  margin: 14px 0;
+  font-size: 12px;
+}
+
+.preferences .settings-actions {
+  margin-top: 16px;
+}
+
+.preferences .page h1 + .secondary-button {
+  margin-top: 32px;
+}
+
+/* 项目上下文面板：独立 ctx-* 命名空间避免全局样式冲突 */
+.preferences .ctx-panel {
+  margin-top: 34px;
+}
+
+.preferences .ctx-section-bar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.preferences .ctx-section-bar h2 {
+  margin: 0;
+}
+
+.preferences .ctx-lead {
+  margin: 5px 0 0;
+  color: var(--soft);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.preferences .ctx-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--soft);
+  transition: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+}
+
+.preferences .ctx-icon-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.preferences .ctx-icon-btn .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.preferences .ctx-icon-btn.spinning .icon {
+  animation: ctx-spin 0.8s linear infinite;
+}
+
+@keyframes ctx-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.preferences .ctx-state {
+  margin-top: 8px;
+}
+
+/* 上下文占用总览卡片 */
+.preferences .ctx-card {
+  padding: 22px 24px;
+  border-radius: 16px;
+  background: #f7f8fa;
+}
+
+.preferences .ctx-loading {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.preferences .ctx-total-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.preferences .ctx-total-label {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.preferences .ctx-total-figure {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.preferences .ctx-total-figure strong {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.preferences .ctx-total-pct {
+  color: var(--soft);
+  font-size: 12px;
+}
+
+/* 多段占比条 */
+.preferences .ctx-meter {
+  display: flex;
+  gap: 3px;
+  height: 7px;
+  margin: 14px 0 22px;
+  border-radius: 999px;
+  background: #e9ecf0;
+  overflow: hidden;
+}
+
+.preferences .ctx-meter-seg {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  transition: width 260ms var(--ease);
+}
+
+.preferences .ctx-tone-instruction {
+  background: var(--instruction);
+}
+
+.preferences .ctx-tone-skill {
+  background: var(--skill);
+}
+
+.preferences .ctx-tone-prompt {
+  background: var(--prompt);
+}
+
+/* 分类明细列表 */
+.preferences .ctx-breakdown-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.preferences .ctx-breakdown-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 24px;
+  font-size: 13.5px;
+}
+
+.preferences .ctx-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.preferences .ctx-breakdown-label {
+  min-width: 72px;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.preferences .ctx-breakdown-meta {
+  color: var(--soft);
+  font-size: 12.5px;
+}
+
+.preferences .ctx-breakdown-toggle {
+  margin-left: auto;
+  padding: 3px 9px;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--instruction);
+  font-size: 12.5px;
+  font-weight: 500;
+  transition: background var(--duration-fast) var(--ease);
+}
+
+.preferences .ctx-breakdown-toggle:hover {
+  background: rgba(78, 126, 168, 0.09);
+}
+
+.preferences .ctx-breakdown-detail {
+  margin: 10px 0 4px 18px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.preferences .ctx-subrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 5px 0;
+  font-size: 12.5px;
+}
+
+.preferences .ctx-subrow + .ctx-subrow {
+  border-top: 1px solid rgba(15, 23, 42, 0.045);
+}
+
+.preferences .ctx-subrow-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+}
+
+.preferences .ctx-subrow-tokens {
+  flex: none;
+  color: var(--soft);
+  font-size: 12px;
+}
+
+.preferences .ctx-subrow-more {
+  padding-top: 6px;
+  color: var(--soft);
+  font-size: 12px;
+}
+
+/* 可折叠分组与单列列表容器 */
+.preferences .ctx-group {
+  margin-top: 32px;
+}
+
+.preferences .ctx-group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px -6px;
+  padding: 4px 10px 4px 6px;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  transition: background var(--duration-fast) var(--ease);
+}
+
+.preferences .ctx-group-toggle:hover {
+  background: var(--surface-subtle);
+}
+
+.preferences .ctx-group-note {
+  margin: 0 0 14px;
+  color: var(--soft);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.preferences .ctx-count {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #eff1f4;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.preferences .ctx-group-toggle .icon {
+  width: 15px;
+  height: 15px;
+  color: var(--soft);
+  transition: transform var(--duration-fast) var(--ease);
+}
+
+.preferences .ctx-group-toggle .icon.collapsed {
+  transform: rotate(-90deg);
+}
+
+/* 空状态仅使用轻量文字，避免大面积灰块压迫 */
+.preferences .ctx-empty-note {
+  margin: 2px 0 0;
+  color: var(--soft);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+/* 共享圆角列表：垂直排列、留白舒展 */
+.preferences .ctx-list {
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  background: #f7f8fa;
+  overflow: hidden;
+}
+
+.preferences .ctx-row {
+  display: block;
+  width: 100%;
+  padding: 16px 20px 18px;
+  transition: background var(--duration-fast) var(--ease);
+}
+
+.preferences .ctx-row + .ctx-row {
+  border-top: 1px solid rgba(15, 23, 42, 0.055);
+}
+
+.preferences .ctx-row:hover {
+  background: #f1f3f6;
+}
+
+.preferences .ctx-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 26px;
+}
+
+.preferences .ctx-row-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.preferences .ctx-row-title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text);
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.preferences .ctx-row-aside {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.preferences .ctx-row-tokens {
+  color: var(--soft);
+  font-size: 12px;
+}
+
+/* 来源标签：柔和低饱和色系 */
+.preferences .ctx-badge {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #eaecef;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 16px;
+}
+
+.preferences .ctx-badge-user,
+.preferences .ctx-badge-userSettings {
+  background: #e8eff6;
+  color: #41688c;
+}
+
+.preferences .ctx-badge-project,
+.preferences .ctx-badge-projectSettings {
+  background: #e6f2eb;
+  color: #3d7254;
+}
+
+.preferences .ctx-badge-bundled {
+  background: #eeebf5;
+  color: #655986;
+}
+
+.preferences .ctx-badge-local,
+.preferences .ctx-badge-command {
+  background: #eceef1;
+  color: var(--muted);
+}
+
+/* 路径复制按钮：常驻隐藏，悬停渐显且不引起对齐抖动 */
+.preferences .ctx-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--soft);
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease), background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+}
+
+.preferences .ctx-copy-spacer {
+  display: inline-block;
+  flex: none;
+  width: 26px;
+  height: 26px;
+}
+
+.preferences .ctx-row:hover .ctx-copy-btn,
+.preferences .ctx-copy-btn:focus-visible,
+.preferences .ctx-copy-btn.copied {
+  opacity: 1;
+}
+
+.preferences .ctx-copy-btn:hover {
+  background: rgba(15, 23, 42, 0.06);
+  color: var(--text);
+}
+
+.preferences .ctx-copy-btn.copied {
+  color: var(--skill);
+}
+
+.preferences .ctx-copy-btn .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.preferences .ctx-row-path {
+  margin: 4px 0 0;
+  padding-right: 32px;
+  color: var(--soft);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.preferences .ctx-row-desc {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  margin: 7px 0 0;
+  padding-right: 32px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.preferences .ctx-list-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 12px 16px;
+  border-top: 1px solid rgba(15, 23, 42, 0.055);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  transition: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+}
+
+.preferences .ctx-list-more:hover {
+  background: #eceff3;
+  color: var(--text);
+}
+
+.preferences .ctx-list-more .icon {
+  width: 14px;
+  height: 14px;
+}
+
+@container (max-width: 460px) {
+  .preferences .settings-form label {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .preferences .ctx-breakdown-label {
+    min-width: auto;
+  }
+
+  .preferences .ctx-copy-btn {
+    opacity: 1;
+  }
+
+  .preferences .ctx-row-path,
+  .preferences .ctx-row-desc {
+    padding-right: 0;
+  }
+}

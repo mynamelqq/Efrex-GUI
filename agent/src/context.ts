@@ -12,8 +12,8 @@ import { logError } from './utils/log.js'
 import { getLocalISODate } from './constants/common'
 import { setCachedEfrexMdContent } from './bootstrap/state.js'
 import { logForDebugging } from './utils/debug.js'
-import { has1mContext, strip1mContextSuffix } from './utils/model/modelName.js'
-import { getOauthAccountInfo } from './utils/auth.js'
+import { normalizeModelName, modelMatchesFamily } from './utils/model/contextWindow.js'
+export { getContextWindowForModel, MODEL_CONTEXT_WINDOW_DEFAULT, MODEL_CONTEXT_WINDOW_MIN } from './utils/model/contextWindow.js'
 // Default max output tokens
 const MAX_OUTPUT_TOKENS_DEFAULT = 32_000
 // Maximum output tokens for compact operations
@@ -34,11 +34,10 @@ export const getUserContext = memoize(
     const shouldDisableEfrexMd =isEnvTruthy(process.env.DISABLE_Efrex_MDS)
     // Await the async I/O (readFile/readdir directory walk) so the event
     // loop yields naturally at the first fs.readFile.
-    // const EfrexMd = shouldDisableEfrexMd
-      // ? null:getEfrexMds(await getMemoryFiles())//读取并拼装 Efrex / Efrex 的“记忆文件（Memory Files）”，最终生成一个系统 Prompt
-    // setCachedEfrexMdContent(EfrexMd || null)
+    const EfrexMd = shouldDisableEfrexMd ? null : getEfrexMds(await getMemoryFiles())
+    setCachedEfrexMdContent(EfrexMd || null)
     return {
-      // ...(EfrexMd && { EfrexMd }),
+      ...(EfrexMd && { EfrexMd }),
       currentDate: `Today's date is ${getLocalISODate()}.`,
     }
   },
@@ -63,7 +62,7 @@ export type MemoryFileInfo = {
   rawContent?: string
 }
 
-const MAX_STATUS_CHARS = 1800
+const MAX_STATUS_CHARS = 1000//最多描述git 仓库的文本
 /**
  * This context is prepended to each conversation, and cached for the duration of the conversation.
  */
@@ -74,13 +73,13 @@ export const getSystemContext = memoize(
     const startTime = Date.now()
 
     // Skip git status in CCR (unnecessary overhead on resume) or when git instructions are disabled
-    // const gitStatus =
-    //   isEnvTruthy(process.env.Efrex_CODE_REMOTE)
-    //     ? null
-    //     : await getGitStatus()
+    const gitStatus =
+      isEnvTruthy(process.env.Efrex_CODE_REMOTE)
+        ? null
+        : await getGitStatus()
     // logForDebugging("gitStatus:"+gitStatus!)
     return {
-      // ...(gitStatus && { gitStatus }),
+      ...(gitStatus && { gitStatus }),
     }
   },
 )
@@ -219,97 +218,6 @@ function getChineseCompatibleMaxOutputTokens(model: string): {
 
 
 
-function normalizeModelName(model: string): string {
-  return strip1mContextSuffix(model).toLowerCase()
-}
-
-function modelMatchesFamily(model: string, family: string): boolean {
-  const escapedFamily = family.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return new RegExp(`(^|[./-])${escapedFamily}([./-]|$)`, 'i').test(model)
-}
-export const MODEL_CONTEXT_WINDOW_DEFAULT = 300_000
-
-export function getContextWindowForModel(
-  model: string,
-  betas?: string[],
-): number {
-  if (has1mContext(model)) return 1_000_000
-
-  const m = normalizeModelName(model)
-
-  // Logged-in users use the provider's model catalog limits. Keep this
-  // explicit because these models do not necessarily follow public model
-  // family naming conventions.
-  if (getOauthAccountInfo()) {
-    const loggedInModelWindows: Record<string, number> = {
-      'gpt-5.4-mini': 32_000,
-      'codex-auto-review': 128_000,
-      'gpt-5.4': 128_000,
-      'gpt-5.6-luna': 128_000,
-      'gpt-5.6-terra': 128_000,
-      'claude-sonnet-4.6': 200_000,
-      'gpt-5.5': 200_000,
-      'gpt-5.6-sol': 200_000,
-      'gpt-5.3-codex-spark': 200_000,
-      'claude-opus-4.8': 200_000,
-      'claude-opus-4.7': 200_000,
-      'claude-opus-4.6': 200_000,
-      'claude-fable-5': 200_000,
-    }
-    const loggedInWindow = loggedInModelWindows[m]
-    if (loggedInWindow !== undefined) return loggedInWindow
-  }
-
-  // ── OpenAI ────────────────────────────────────────────────────────
-  if (m.includes('gpt-5')) return 400_000
-  if (m.includes('gpt-4.1')) return 1_000_000
-  if (m.includes('gpt-4o')) return 128_000
-  if (m.includes('gpt-4-turbo')) return 128_000
-  if (m.includes('gpt-4')) return 32_000   // GPT-4 base: 8K-32K
-  // o-series reasoning models
-  if (m.startsWith('o3') || m.startsWith('o4')) return 200_000
-
-  // ── Anthropic Efrex ──────────────────────────────────────────────
-  // Efrex 4 family (opus-4 / sonnet-4 / haiku-4) → API 1M
-  if (
-    m.includes('opus-4') ||
-    m.includes('sonnet-4') ||
-    m.includes('haiku-4')
-  ) return 1_000_000
-  // Efrex 3.7 Sonnet → 200K
-  if (m.includes('3-7-sonnet')) return 200_000
-  // Efrex 3.5 → 200K
-  if (m.includes('3-5-sonnet') || m.includes('3-5-haiku')) return 200_000
-  // Efrex 3 (opus / sonnet / haiku) → 100K
-  if (m.includes('Efrex-3')) return 100_000
-
-  // ── Google Gemini ─────────────────────────────────────────────────
-  if (m.includes('gemini')) return 2_000_000
-
-  // ── Meta Llama ────────────────────────────────────────────────────
-  if (m.includes('llama-4') || m.includes('llama4')) return 10_000_000
-  if (m.includes('llama')) return 128_000
-
-  // ── DeepSeek ──────────────────────────────────────────────────────
-  if (m.includes('deepseek')) return 1_000_000
-
-  // ── Chinese model families ───────────────────────────────────────
-  if (modelMatchesFamily(m, 'qwen')) return 500_000
-  if (modelMatchesFamily(m, 'glm')) return 128_000
-  if (modelMatchesFamily(m, 'doubao')) return 128_000
-  if (modelMatchesFamily(m, 'moonshot') || modelMatchesFamily(m, 'kimi')) return 128_000
-  if (modelMatchesFamily(m, 'hunyuan')) return 256_000
-  if (
-    modelMatchesFamily(m, 'ernie') ||
-    modelMatchesFamily(m, 'spark') ||
-    modelMatchesFamily(m, 'baichuan') ||
-    modelMatchesFamily(m, 'minimax') ||
-    modelMatchesFamily(m, 'yi') ||
-    modelMatchesFamily(m, 'step')
-  ) return 128_000
-
-  return MODEL_CONTEXT_WINDOW_DEFAULT
-}
 /**
  * Returns the model's default and upper limit for max output tokens.
  */
@@ -363,7 +271,7 @@ export const getEfrexMds = (
     if (file.content) {
       const description =
         file.type === 'Project'
-          ? ' (project instructions, checked into the codebase)'
+          ? ' (project instructions, checked into the codebase)'//附加提示
           : file.type === 'Local'
             ? " (user's private project instructions, not checked in)"
             : feature('TEAMMEM') && file.type === 'TeamMem'

@@ -53,11 +53,11 @@ function quoteProblematicValues(frontmatterText: string): string {
   return result.join('\n')
 }
 /**
- * Splits a comma-separated string and expands brace patterns.
- * Commas inside braces are not treated as separators.
- * Also accepts a YAML list (string array) for ergonomic frontmatter.
- * @param input - Comma-separated string, or array of strings, with optional brace patterns
- * @returns Array of expanded strings
+ * 分割以逗号分隔的字符串并扩展大括号模式。
+ * 大括号内的逗号不被视为分隔符。
+ * 还接受符合人体工程学的 Frontmatter 的 YAML 列表（字符串数组）。
+ * @param input -逗号分隔的字符串或字符串数组，带有可选的大括号模式
+ * @returns 扩展字符串数组
  * @example
  * splitPathInFrontmatter("a, b") // returns ["a", "b"]
  * splitPathInFrontmatter("a, src/*.{ts,tsx}") // returns ["a", "src/*.ts", "src/*.tsx"]
@@ -65,7 +65,7 @@ function quoteProblematicValues(frontmatterText: string): string {
  * splitPathInFrontmatter(["a", "src/*.{ts,tsx}"]) // returns ["a", "src/*.ts", "src/*.tsx"]
  */
 export function splitPathInFrontmatter(input: string | string[]): string[] {
-  if (Array.isArray(input)) {
+  if (Array.isArray(input)) {//如果是数组，递归调用splitPathInFrontmatter
     return input.flatMap(splitPathInFrontmatter)
   }
   if (typeof input !== 'string') {
@@ -236,7 +236,7 @@ export function parseFrontmatter(
       frontmatter = parsed
     }
   } catch {
-    // YAML parsing failed - try again after quoting problematic values
+    // YAML 解析失败 -引用有问题的值后重试
     try {
       const quotedText = quoteProblematicValues(frontmatterText)//特殊字符处理 (quoteProblematicValues)
       const parsed = parseYaml(quotedText) as FrontmatterData | null

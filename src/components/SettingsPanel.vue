@@ -1,10 +1,6 @@
 <template>
-  <div class="settings-backdrop" @click.self="$emit('close')">
-    <section class="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-      <div class="settings-heading">
-        <div><h2 id="settings-title">模型连接</h2><p>使用与终端版相同的用户配置。</p></div>
-        <button type="button" class="settings-close" aria-label="关闭设置" @click="$emit('close')"><Icon name="close" /></button>
-      </div>
+    <section>
+      <h2>模型连接</h2>
       <form class="settings-form" @submit.prevent="submit">
         <label>服务类型<select v-model="provider"><option value="openai">OpenAI 兼容接口</option><option value="anthropic">Anthropic 接口</option></select></label>
         <label>API 地址<input v-model.trim="baseUrl" type="url" placeholder="https://api.example.com/v1" autocomplete="url" /></label>
@@ -15,12 +11,10 @@
         <div class="settings-actions"><button type="button" class="secondary-button" @click="$emit('close')">取消</button><button type="submit" class="settings-save" :disabled="saving || !model.trim() || (!apiKey.trim() && !snapshot?.hasToken)">{{ saving ? '保存中…' : '保存连接' }}</button></div>
       </form>
     </section>
-  </div>
 </template>
 
 <script setup>
 import { ref, watch } from 'vue'
-import Icon from './Icon.vue'
 
 const props = defineProps({ snapshot: { type: Object, default: null }, saving: Boolean, error: { type: String, default: '' } })
 const emit = defineEmits(['close', 'save'])

@@ -15,6 +15,7 @@ import { isTodoV2Enabled } from './utils/tasks.js'
 import { TaskUpdateTool } from 'src/tools/TaskUpdateTool/TaskUpdateTool.js'
 import { TaskListTool } from 'src/tools/TaskListTool/TaskListTool.js'
 import { AskUserQuestionTool } from './tools/AskUserQuestionTool/AskUserQuestionTool'
+import { SkillTool } from './tools/SkillTool/SkillTool.js'
 import { uniqBy } from 'lodash'
 import { WebSearchTool } from './tools/WebSearchTool/WebSearchTool'
 import { WebScrapeTool } from './tools/WebScrapeTool/WebScrapeTool'
@@ -24,6 +25,7 @@ export function getAllBaseTools():Tools{
         PowerShellTool,
         GlobTool,GrepTool,
         FileEditTool, FileReadTool, FileWriteTool, FileDeleteTool,
+        SkillTool,
         // WebSearchTool,WebScrapeTool,
 
       AskUserQuestionTool,

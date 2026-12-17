@@ -1,5 +1,7 @@
 import { LRUCache } from 'lru-cache'
 import { normalize } from 'path'
+import type { Message } from '../package/message.js'
+import { expandPath } from './path.js'
 
 export type FileState = {//Grep的文本作为缓存offsetlimit
   content: string
@@ -139,4 +141,170 @@ export function mergeFileStateCaches(
     }
   }
   return merged
+}
+
+function normalizeLineEndings(content: string): string {
+  return content.replace(/\r\n/g, '\n')
+}
+
+function parseMessageTimestamp(timestamp: unknown): number {
+  if (typeof timestamp === 'string') {
+    const parsed = Date.parse(timestamp)
+    if (Number.isFinite(parsed)) {
+      return Math.floor(parsed)
+    }
+  }
+  return Date.now()
+}
+
+function extractToolResultMeta(
+  message: Message,
+): { toolUseId?: string; isError: boolean } {
+  if (message.type !== 'user') return { isError: false }
+  const content = message.message.content
+  if (!Array.isArray(content)) return { isError: false }
+  for (const rawBlock of content) {
+    if (!rawBlock || typeof rawBlock !== 'object') continue
+    const block = rawBlock as unknown as Record<string, unknown>
+    if (block.type === 'tool_result') {
+      return {
+        toolUseId:
+          typeof block.tool_use_id === 'string' ? block.tool_use_id : undefined,
+        isError: block.is_error === true,
+      }
+    }
+  }
+  return { isError: false }
+}
+
+/**
+ * Rebuild readFileState from a resumed conversation's message history.
+ * Clears any stale entries first, then replays Read / Write / Edit toolUseResult
+ * records in chronological order so subsequent Write/Edit staleness checks know
+ * which files were already read or written in the resumed session.
+ */
+export function restoreReadFileState(
+  cache: FileStateCache,
+  messages: Message[],
+  baseDir: string,
+): void {
+  cache.clear()
+
+  const toolUseInputs = new Map<string, Record<string, unknown>>()
+
+  for (const msg of messages) {
+    if (msg.type === 'assistant') {
+      const content = msg.message.content
+      if (!Array.isArray(content)) continue
+      for (const rawBlock of content) {
+        if (!rawBlock || typeof rawBlock !== 'object') continue
+        const block = rawBlock as unknown as Record<string, unknown>
+        if (
+          block.type === 'tool_use' &&
+          typeof block.id === 'string' &&
+          block.input &&
+          typeof block.input === 'object'
+        ) {
+          toolUseInputs.set(block.id, block.input as Record<string, unknown>)
+        }
+      }
+      continue
+    }
+
+    if (msg.type !== 'user') continue
+
+    const { toolUseId, isError } = extractToolResultMeta(msg)
+    if (isError) continue
+
+    const rawResult = (msg as { toolUseResult?: unknown }).toolUseResult
+    if (!rawResult || typeof rawResult !== 'object') continue
+
+    const tur = rawResult as Record<string, unknown>
+    const timestamp = parseMessageTimestamp(msg.timestamp)
+
+    // 1. FileReadTool text result
+    if (tur.type === 'text' && tur.file && typeof tur.file === 'object') {
+      const file = tur.file as Record<string, unknown>
+      if (
+        typeof file.filePath === 'string' &&
+        typeof file.content === 'string'
+      ) {
+        const fullPath = expandPath(file.filePath, baseDir)
+        const toolInput = toolUseId ? toolUseInputs.get(toolUseId) : undefined
+        let offset: number | undefined
+        let limit: number | undefined
+
+        if (toolInput) {
+          offset =
+            typeof toolInput.offset === 'number' ? toolInput.offset : undefined
+          limit =
+            typeof toolInput.limit === 'number' ? toolInput.limit : undefined
+        } else {
+          const startLine =
+            typeof file.startLine === 'number' ? file.startLine : 1
+          const numLines =
+            typeof file.numLines === 'number' ? file.numLines : undefined
+          const totalLines =
+            typeof file.totalLines === 'number' ? file.totalLines : undefined
+          const isFull =
+            startLine === 1 &&
+            numLines !== undefined &&
+            totalLines !== undefined &&
+            numLines === totalLines
+          if (!isFull) {
+            offset = startLine
+            limit = numLines
+          }
+        }
+
+        cache.set(fullPath, {
+          content: normalizeLineEndings(file.content),
+          timestamp,
+          offset,
+          limit,
+        })
+      }
+      continue
+    }
+
+    // 2. FileWriteTool result (create / update)
+    if (
+      (tur.type === 'create' || tur.type === 'update') &&
+      typeof tur.filePath === 'string' &&
+      typeof tur.content === 'string'
+    ) {
+      const fullPath = expandPath(tur.filePath, baseDir)
+      cache.set(fullPath, {
+        content: normalizeLineEndings(tur.content),
+        timestamp,
+        offset: undefined,
+        limit: undefined,
+      })
+      continue
+    }
+
+    // 3. FileEditTool result (update / create)
+    if (
+      (tur.type === 'update' || tur.type === 'create') &&
+      typeof tur.filePath === 'string' &&
+      typeof tur.originalFile === 'string' &&
+      typeof tur.oldString === 'string' &&
+      typeof tur.newString === 'string'
+    ) {
+      const updatedContent =
+        tur.oldString === '' && tur.type === 'create'
+          ? tur.newString
+          : tur.replaceAll === true
+            ? tur.originalFile.replaceAll(tur.oldString, tur.newString)
+            : tur.originalFile.replace(tur.oldString, tur.newString)
+
+      const fullPath = expandPath(tur.filePath, baseDir)
+      cache.set(fullPath, {
+        content: normalizeLineEndings(updatedContent),
+        timestamp,
+        offset: undefined,
+        limit: undefined,
+      })
+    }
+  }
 }

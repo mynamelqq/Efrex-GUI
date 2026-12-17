@@ -1,10 +1,14 @@
 import chokidar, { type FSWatcher } from 'chokidar'
 import * as platformPath from 'path'
 import {
+  clearCommandMemoizationCaches,
+} from '../../commands.js'
+import {
   clearSkillCaches,
   getSkillsPath,
   onDynamicSkillsLoaded,
 } from '../../skills/loadSkillsDir.js'
+import { resetSentSkillNames } from '../attachments.js'
 import { registerCleanup } from '../cleanupRegistry.js'
 import { createSignal } from '../signal.js'
 import { logForDebugging } from '../debug.js'
@@ -23,7 +27,8 @@ const FILE_STABILITY_POLL_INTERVAL_MS = 500
  * Skill files change rarely (manual edits, git operations), so a 2s interval
  * trades negligible latency for far fewer stat() calls than the default 100ms.
  */
-const POLLING_INTERVAL_MS = 2000
+const POLLING_INTERVAL_MS = 10000
+const RELOAD_DEBOUNCE_MS = 300
 
 /**
  * Bun's native fs.watch() has a PathWatcherManager deadlock (oven-sh/bun#27469,
@@ -224,8 +229,8 @@ function scheduleReload(changedPath: string): void {
     // first path as a representative; hooks can inspect all paths via the
     // skills directory if they need the full set.
 
-    clearSkillCaches()
-    clearCommandsCache()
+    clearSkillCaches(true)
+    clearCommandMemoizationCaches()
     resetSentSkillNames()
     skillsChanged.emit()
   }, testOverrides?.reloadDebounce ?? RELOAD_DEBOUNCE_MS)

@@ -1,6 +1,6 @@
 
 import { SYNTHETIC_MESSAGES, SYNTHETIC_MODEL } from './messages.js'
-import type { BetaUsage as Usage } from '@anthropic-ai/sdk/resources/beta/messages/messages.mjs'
+import type { BetaUsage } from '@anthropic-ai/sdk/resources/beta/messages/messages.mjs'
 import { roughTokenCountEstimationForMessages } from 'src/services/tokenEstimation.js'
 
 import type {
@@ -8,6 +8,8 @@ import type {
   ContentItem,
   Message,
 } from 'src/package/message.js'
+type Usage = BetaUsage & { input_tokens_include_cache?: boolean }
+
 export function getTokenUsage(message: Message): Usage | undefined {
   const content = message.message?.content
   if (
@@ -24,7 +26,14 @@ export function getTokenUsage(message: Message): Usage | undefined {
     ) &&// 3. 过滤：文本类型的合成消息（内置固定消息）
     message.message.model !== SYNTHETIC_MODEL
   ) {
-    return message.message.usage as Usage //返回一条消息的使用量
+    const usage = message.message.usage as Usage | undefined
+    // 旧版 OpenAI 流适配器生成 msg_ + 24 位十六进制 ID，非流式使用返回的 ID 或完整 UUID。
+    if (usage && usage.input_tokens_include_cache == null &&
+        !usage.cache_creation_input_tokens && usage.cache_read_input_tokens &&
+        /^(?:msg_[a-f0-9]{24}(?:[a-f0-9]{8})?|chatcmpl-.+)$/.test(message.message.id)) {
+      return { ...usage, input_tokens_include_cache: true }
+    }
+    return usage
   }
   return undefined
 }
@@ -76,7 +85,8 @@ export function tokenCountWithEstimation(messages: readonly Message[]): number {
   while (i >= 0) {
     const message = messages[i]
     const usage = message ? getTokenUsage(message) : undefined//获得消息的token用量
-    if (message && usage) {
+    // 部分兼容接口不返回用量，空占位值不能把上下文重置为零。
+    if (message && usage && getTokenCountFromUsage(usage) > 0) {
       // Walk back past any earlier sibling records split from the same API
       // response (same message.id) so interleaved tool_results between them
       // are included in the estimation slice.
@@ -119,7 +129,7 @@ export function tokenCountWithEstimation(messages: readonly Message[]): number {
 }
 /**
  * Calculate total context window tokens from an API response's usage data.
- * Includes input_tokens + cache tokens + output_tokens.
+ * OpenAI 的输入总数已含缓存，分项上报的接口才需要另加缓存。
  *
  * This represents the full context size at the time of that API call.
  * Use tokenCountWithEstimation() when you need context size from messages.
@@ -128,12 +138,9 @@ export function getTokenCountFromUsage(usage: Usage): number {
   if (!usage) {
     return 0
   }
-  return (
-    (usage.input_tokens ?? 0) +
-    (usage.cache_creation_input_tokens ?? 0) +
-    (usage.cache_read_input_tokens ?? 0) +
-    (usage.output_tokens ?? 0)
-  )
+  const extraCache = usage.input_tokens_include_cache ? 0
+    : (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0)
+  return (usage.input_tokens ?? 0) + extraCache + (usage.output_tokens ?? 0)
 }
 
 export function tokenCountFromLastAPIResponse(messages: Message[]): number {

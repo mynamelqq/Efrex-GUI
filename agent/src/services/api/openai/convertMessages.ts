@@ -1,5 +1,6 @@
 import type {
   ChatCompletionAssistantMessageParam,
+  ChatCompletionContentPart,
   ChatCompletionMessageParam,
   ChatCompletionSystemMessageParam,
   ChatCompletionToolMessageParam,
@@ -7,6 +8,12 @@ import type {
 } from 'openai/resources/chat/completions/completions.mjs'
 import type { AssistantMessage, UserMessage } from 'src/package/message.js'
 import type { SystemPrompt } from 'src/prompt.js'
+
+type OpenAIImagePart = { type: 'image_url'; image_url: { url: string } }
+
+const TOOL_IMAGE_PLACEHOLDER =
+  '[Image content attached in the following user message]'
+const TOOL_IMAGE_USER_PREFIX = 'The tool returned the following image(s):'
 
 export function messagesToOpenAI(
   messages: (UserMessage | AssistantMessage)[],
@@ -22,25 +29,101 @@ export function messagesToOpenAI(
     } satisfies ChatCompletionSystemMessageParam)
   }
 
-  for (const msg of messages) {
-    if (msg.type === 'user') result.push(...convertUserMessage(msg))
-    if (msg.type === 'assistant') result.push(...convertAssistantMessage(msg))
+  let pendingToolImages: OpenAIImagePart[] = []
+
+  const flushPendingToolImages = () => {
+    if (pendingToolImages.length === 0) return
+    result.push({
+      role: 'user',
+      content: [
+        { type: 'text', text: TOOL_IMAGE_USER_PREFIX },
+        ...pendingToolImages,
+      ],
+    } satisfies ChatCompletionUserMessageParam)
+    pendingToolImages = []
   }
+
+  for (const msg of messages) {
+    if (msg.type === 'user') {
+      const { toolMessages, toolImages, userMessage } = convertUserMessage(msg)
+
+      if (toolMessages.length > 0) {
+        result.push(...toolMessages)
+        if (toolImages.length > 0) {
+          pendingToolImages.push(...toolImages)
+        }
+      }
+
+      if (userMessage) {
+        if (pendingToolImages.length > 0) {
+          result.push(prependToolImagesToUserMessage(userMessage, pendingToolImages))
+          pendingToolImages = []
+        } else {
+          result.push(userMessage)
+        }
+      }
+    } else if (msg.type === 'assistant') {
+      flushPendingToolImages()
+      result.push(...convertAssistantMessage(msg))
+    }
+  }
+
+  flushPendingToolImages()
 
   return result
 }
 
-function convertUserMessage(msg: UserMessage): ChatCompletionMessageParam[] {
+function prependToolImagesToUserMessage(
+  userMessage: ChatCompletionUserMessageParam,
+  toolImages: OpenAIImagePart[],
+): ChatCompletionUserMessageParam {
+  const prefixParts: ChatCompletionContentPart[] = [
+    { type: 'text', text: TOOL_IMAGE_USER_PREFIX },
+    ...toolImages,
+  ]
+
+  if (typeof userMessage.content === 'string') {
+    return {
+      role: 'user',
+      content: [
+        ...prefixParts,
+        ...(userMessage.content
+          ? [{ type: 'text' as const, text: userMessage.content }]
+          : []),
+      ],
+    }
+  }
+
+  return {
+    role: 'user',
+    content: [...prefixParts, ...userMessage.content],
+  }
+}
+
+function convertUserMessage(msg: UserMessage): {
+  toolMessages: ChatCompletionToolMessageParam[]
+  toolImages: OpenAIImagePart[]
+  userMessage: ChatCompletionUserMessageParam | null
+} {
   const content = msg.message.content
   if (typeof content === 'string') {
-    return [{ role: 'user', content } satisfies ChatCompletionUserMessageParam]
+    return {
+      toolMessages: [],
+      toolImages: [],
+      userMessage: {
+        role: 'user',
+        content,
+      } satisfies ChatCompletionUserMessageParam,
+    }
   }
-  if (!Array.isArray(content)) return []
+  if (!Array.isArray(content)) {
+    return { toolMessages: [], toolImages: [], userMessage: null }
+  }
 
-  const result: ChatCompletionMessageParam[] = []
+  const toolMessages: ChatCompletionToolMessageParam[] = []
+  const toolImages: OpenAIImagePart[] = []
   const textParts: string[] = []
-  const imageParts: Array<{ type: 'image_url'; image_url: { url: string } }> =
-    []
+  const imageParts: OpenAIImagePart[] = []
 
   for (const rawBlock of content) {
     const block = rawBlock as unknown as Record<string, unknown>
@@ -49,15 +132,20 @@ function convertUserMessage(msg: UserMessage): ChatCompletionMessageParam[] {
     } else if (block.type === 'text' && typeof block.text === 'string') {
       textParts.push(block.text)
     } else if (block.type === 'tool_result') {
-      result.push(convertToolResult(block))
+      const converted = convertToolResult(block)
+      toolMessages.push(converted.toolMessage)
+      if (converted.images.length > 0) {
+        toolImages.push(...converted.images)
+      }
     } else if (block.type === 'image') {
       const image = convertImageBlock(block)
       if (image) imageParts.push(image)
     }
   }
 
+  let userMessage: ChatCompletionUserMessageParam | null = null
   if (imageParts.length > 0) {
-    result.push({
+    userMessage = {
       role: 'user',
       content: [
         ...(textParts.length > 0
@@ -65,38 +153,68 @@ function convertUserMessage(msg: UserMessage): ChatCompletionMessageParam[] {
           : []),
         ...imageParts,
       ],
-    } satisfies ChatCompletionUserMessageParam)
+    } satisfies ChatCompletionUserMessageParam
   } else if (textParts.length > 0) {
-    result.push({
+    userMessage = {
       role: 'user',
       content: textParts.join('\n'),
-    } satisfies ChatCompletionUserMessageParam)
+    } satisfies ChatCompletionUserMessageParam
   }
 
-  return result
+  return { toolMessages, toolImages, userMessage }
 }
 
-function convertToolResult(
-  block: Record<string, unknown>,
-): ChatCompletionToolMessageParam {
+function convertToolResult(block: Record<string, unknown>): {
+  toolMessage: ChatCompletionToolMessageParam
+  images: OpenAIImagePart[]
+} {
   const rawContent = block.content
-  const content = Array.isArray(rawContent)
-    ? rawContent
-        .map(item => {
-          if (typeof item === 'string') return item
-          if (item && typeof item === 'object' && 'text' in item) {
-            return String((item as { text?: unknown }).text ?? '')
-          }
-          return ''
-        })
-        .filter(Boolean)
-        .join('\n')
-    : String(rawContent ?? '')
+  const images: OpenAIImagePart[] = []
+  let content = ''
+
+  if (Array.isArray(rawContent)) {
+    const textParts: string[] = []
+    for (const item of rawContent) {
+      if (typeof item === 'string') {
+        if (item) textParts.push(item)
+        continue
+      }
+      if (!item || typeof item !== 'object') continue
+
+      const record = item as Record<string, unknown>
+      if (record.type === 'image') {
+        const image = convertImageBlock(record)
+        if (image) images.push(image)
+      } else if ('text' in record) {
+        const text = String(record.text ?? '')
+        if (text) textParts.push(text)
+      } else if (record.type === 'document') {
+        const source = record.source as Record<string, unknown> | undefined
+        const mediaType =
+          typeof source?.media_type === 'string'
+            ? source.media_type
+            : 'document'
+        textParts.push(
+          `[Document (${mediaType}) omitted: unsupported in OpenAI chat completions]`,
+        )
+      }
+    }
+    content = textParts.join('\n')
+  } else {
+    content = String(rawContent ?? '')
+  }
+
+  if (!content && images.length > 0) {
+    content = TOOL_IMAGE_PLACEHOLDER
+  }
 
   return {
-    role: 'tool',
-    tool_call_id: String(block.tool_use_id ?? ''),
-    content,
+    toolMessage: {
+      role: 'tool',
+      tool_call_id: String(block.tool_use_id ?? ''),
+      content,
+    },
+    images,
   }
 }
 

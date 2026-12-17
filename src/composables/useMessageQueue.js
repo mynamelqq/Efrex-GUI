@@ -26,7 +26,7 @@ export function useMessageQueue({ api, entries, sending, dispatch }) {
   })
 
   const send = async (target, payload) => {
-    if (!payload.text?.trim() && !payload.attachments?.length && !payload.images?.length) return false
+    if (!payload.text?.trim() && !payload.attachments?.length && !payload.images?.length && !payload.skills?.length) return false
     if (target.attachments.some(item => item.needsReauthorize || item.missing)) {
       target.error = '请重新选择失效的附件，或移除后发送'
       return false
@@ -37,7 +37,8 @@ export function useMessageQueue({ api, entries, sending, dispatch }) {
       payload: {
         text: payload.text,
         attachments: payload.attachments && [...payload.attachments],
-        images: payload.images?.map(image => ({ ...image }))
+        images: payload.images?.map(image => ({ ...image })),
+        skills: payload.skills && [...payload.skills]
       },
       rawDraft: { text: target.draft, attachments: target.attachments.map(item => ({ ...item })) }
     }

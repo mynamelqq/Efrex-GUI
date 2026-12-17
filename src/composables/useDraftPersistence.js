@@ -3,6 +3,7 @@ import { effectScope, onScopeDispose, watch } from 'vue'
 export function useDraftPersistence(api) {
   const scope = effectScope()
   const dirty = new Map()
+  const watchers = new Map()
   const inFlight = new Set()
   const assets = new WeakMap()
   let revision = Date.now()
@@ -17,9 +18,17 @@ export function useDraftPersistence(api) {
       clearTimeout(timer)
       timer = setTimeout(flushDrafts, 200)
     }
-    watch(() => session.draft, changed, { flush: 'sync' })
-    watch(() => session.attachments, changed, { deep: true, flush: 'sync' })
+    watchers.set(session.sessionKey, [
+      watch(() => session.draft, changed, { flush: 'sync' }),
+      watch(() => session.attachments, changed, { deep: true, flush: 'sync' })
+    ])
   })
+
+  const untrack = key => {
+    for (const stop of watchers.get(key) || []) stop()
+    watchers.delete(key)
+    dirty.delete(key)
+  }
 
   const rememberAsset = (item, assetId) => {
     if (assetId) assets.set(item, { assetId, data: item.base64 || item.dataUrl })
@@ -59,6 +68,7 @@ export function useDraftPersistence(api) {
         }
       })
     } catch (error) {
+      if (!watchers.has(key)) return
       session.error = `草稿保存失败：${error.message}`
       dirty.set(key, session)
     }
@@ -79,5 +89,5 @@ export function useDraftPersistence(api) {
   }
 
   onScopeDispose(() => clearTimeout(timer))
-  return { track, restore, flushDrafts, serializeAttachment }
+  return { track, untrack, restore, flushDrafts, serializeAttachment }
 }

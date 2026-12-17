@@ -64,7 +64,7 @@ import { subprocessEnv } from 'src/utils/subprocessEnv.js'
 import zipObject from 'lodash/zipObject.js'
 import { Tool } from 'src/Tool.js'
 import { Command } from 'src/types/command.js'
-import { getAllMcpConfigs } from './config.js'
+import { getAllMcpConfigs, isMcpServerDisabled } from './config.js'
 import { count } from 'src/utils/array.js'
 import { getBinaryBlobSavedMessage, getFormatDescription, getLargeOutputInstructions, persistBinaryContent } from 'src/utils/mcpOutputStorage.js'
 import { maybeResizeAndDownsampleImageBuffer } from 'src/utils/imageResizer.js'
@@ -1396,15 +1396,15 @@ export async function getMcpToolsCommandsAndResources(
   // never generate HTTP connections or flow through batch processing
   const configEntries: typeof allConfigEntries = []
   for (const entry of allConfigEntries) {
-    // if (isMcpServerDisabled(entry[0])) {
-    //   onConnectionAttempt({
-    //     client: { name: entry[0], type: 'disabled', config: entry[1] },
-    //     tools: [],
-    //     commands: [],
-    //   })
-    // } else {
+    if (isMcpServerDisabled(entry[0])) {
+      onConnectionAttempt({
+        client: { name: entry[0], type: 'disabled', config: entry[1] },
+        tools: [],
+        commands: [],
+      })
+    } else {
       configEntries.push(entry)
-    // }
+    }
   }
 
   // Calculate transport counts for logging
@@ -1438,20 +1438,6 @@ export async function getMcpToolsCommandsAndResources(
     ScopedMcpServerConfig,
   ]): Promise<void> => {
     try {
-      // Check if server is disabled - if so, just add it to state without connecting
-      // if (isMcpServerDisabled(name)) {
-      //   onConnectionAttempt({
-      //     client: {
-      //       name,
-      //       type: 'disabled',
-      //       config,
-      //     },
-      //     tools: [],
-      //     commands: [],
-      //   })
-      //   return
-      // }
-
       // Skip connection for servers that recently returned 401 (15min TTL),
       // or that we have probed before but hold no token for. The second
       // check closes the gap the TTL leaves open: without it, every 15min

@@ -1,17 +1,18 @@
 <template>
   <div class="shell" :data-session-ready="store.initialized.value">
     <WindowBar
-      :sidebar-open="sidebarOpen"
+      :sidebar-open="settingsOpen ? settingsSidebar : sidebarOpen"
       :busy="busy"
-      :can-go-back="navIndex > 0"
-      :can-go-forward="navIndex < navHistory.length - 1"
-      @toggle-sidebar="sidebarOpen = !sidebarOpen"
+      :can-go-back="settingsOpen || navIndex > 0"
+      :can-go-forward="settingsOpen ? settingsIndex < settingsHistory.length - 1 : navIndex < navHistory.length - 1"
+      @toggle-sidebar="toggleSidebar"
       @nav-back="goBack"
       @nav-forward="goForward"
       @menu-action="handleMenuAction"
     />
-    <div class="workspace-frame">
+    <div v-show="!settingsOpen" class="workspace-frame">
       <Sidebar
+        :pinned-sessions="pinnedSessions"
         :sessions="sessions"
         :history-sessions="historySessions"
         :active-session-id="activeSessionId"
@@ -20,6 +21,7 @@
         :workspace="currentWorkspace"
         :open="sidebarOpen"
         @resume="resumeSession"
+        @session-action="openSessionAction"
         @new-chat="newChat"
         @select-workspace="pickWorkspace"
         @open-settings="openSettings"
@@ -196,6 +198,7 @@
                     :busy="busy"
                     :session-loading="sessionLoading"
                     @send="sendFromChat"
+                    @branch="branchFromMessage"
                     @cancel="cancel"
                     @change-permission-mode="store.setPermissionMode"
                     @open-settings="openSettings"
@@ -214,6 +217,14 @@
       :workspace="bypassRequest.workspace"
       @decide="store.decideBypass"
     />
+    <SessionActionDialog
+      v-if="sessionAction"
+      :session="sessionAction.session"
+      :deleting="sessionAction.id === 'delete'"
+      @close="sessionAction = null"
+      @deleted="forgetSession"
+      @saved="refreshHistory"
+    />
     <WorkspaceTrustDialog
       v-if="trustRequest"
       :workspace="trustRequest.workspace"
@@ -221,14 +232,27 @@
       :error="trustError"
       @decide="decideTrust"
     />
-    <SettingsPanel
+    <SettingsWorkspace
       v-if="settingsOpen"
-      :snapshot="settingsSnapshot"
-      :saving="settingsSaving"
-      :error="settingsError"
+      :sidebar-open="settingsSidebar"
+      :initial-project="settingsHistory[0]"
+      :workspace="settingsHistory[settingsIndex]"
+      @select="selectSettingsPage"
+      :projects="knownProjects"
+      :contexts="projectContexts"
+      :ensure-trusted="ensureTrusted"
       @close="settingsOpen = false"
-      @save="saveConnection"
-    />
+    >
+      <SettingsPanel
+        v-if="currentWorkspace"
+        :snapshot="settingsSnapshot"
+        :saving="settingsSaving"
+        :error="settingsError"
+        @close="settingsOpen = false"
+        @save="saveConnection"
+      />
+      <button v-else class="secondary-button" @click="pickWorkspace">选择项目以配置模型连接</button>
+    </SettingsWorkspace>
 
     <div v-if="infoModal" class="settings-backdrop" @click.self="infoModal = null">
       <section class="settings-panel info-panel" role="dialog" aria-modal="true">
@@ -261,9 +285,12 @@
 
 <script setup>
 import Sidebar from './components/Sidebar.vue'
+import SessionActionDialog from './components/SessionActionDialog.vue'
 import WindowBar from './components/WindowBar.vue'
 import HeroSection from './components/HeroSection.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
+import SettingsWorkspace from './components/settings/SettingsWorkspace.vue'
+import { createProjectContextCache } from './project-context-cache.js'
 import WorkspaceTrustDialog from './components/WorkspaceTrustDialog.vue'
 import BypassDialog from './components/BypassDialog.vue'
 import { useWorkspaceTrust } from './composables/useWorkspaceTrust.js'
@@ -278,6 +305,7 @@ import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { createSessionState, isUnstartedSession } from './session-state.js'
 import { useChatWorkspaces } from './composables/useChatWorkspaces.js'
 import { useSessionStore } from './composables/useSessionStore.js'
+import { useSessionPins } from './composables/useSessionPins.js'
 import { uniqueWorkspaces, workspaceKey } from './utils/workspace.js'
 
 const sidebarOpen = ref(true)
@@ -286,7 +314,13 @@ const infoModal = ref(null)
 const navHistory = ref([{ type: 'home' }])
 const navIndex = ref(0)
 const store = useSessionStore(window.agent)
-const { request: trustRequest, saving: trustSaving, error: trustError, decide: decideTrust, ensureTrusted } = useWorkspaceTrust(window.agent)
+const { pinnedSessions, setSessionPinned } = useSessionPins()
+const { request: trustRequest, saving: trustSaving, error: trustError, decide: resolveTrust, ensureTrusted } = useWorkspaceTrust(window.agent)
+const decideTrust = async allowed => {
+  const workspace = trustRequest.value?.workspace
+  await resolveTrust(allowed)
+  if (allowed && workspace && !trustError.value) projectContexts.preload([{ workspace }])
+}
 const { busy, sessionLoading, selectedKey, current, bypassRequest } = store
 const { panels, currentPanel } = useChatWorkspaces(store)
 const messages = store.slot('messages')
@@ -346,9 +380,15 @@ const knownProjects = computed(() => {
   }
   add(currentWorkspace.value)
   for (const workspace of rememberedWorkspaces.value) add(workspace)
+  for (const session of sessions.value) add(session.workspace)
   for (const session of historySessions.value) add(session?.workspace)
   return list
 })
+const projectContexts = createProjectContextCache(window.agent)
+const firstProjects = computed(() => knownProjects.value.slice(0, 5))
+watch([store.initialized, () => firstProjects.value.map(item => item.workspace).join('\n')], ([ready]) => {
+  if (ready && window.agent?.projectContext) projectContexts.preload(firstProjects.value)
+}, { immediate: true })
 const activeSessionId = computed(() => current.value.id)
 const activeNewSession = computed(() => isUnstartedSession(current.value))
 const draft = store.slot('draft')
@@ -360,6 +400,18 @@ const decidingPermissions = new Set()
 const question = store.slot('question')
 const answerValues = store.slot('answerValues')
 const settingsOpen = ref(false)
+const settingsSidebar = ref(true)
+const settingsHistory = ref([])
+const settingsIndex = ref(0)
+const selectSettingsPage = path => {
+  if (settingsHistory.value[settingsIndex.value] === path) return
+  settingsHistory.value.splice(settingsIndex.value + 1, Infinity, path)
+  settingsIndex.value++
+}
+const toggleSidebar = () => {
+  const target = settingsOpen.value ? settingsSidebar : sidebarOpen
+  target.value = !target.value
+}
 const settingsSnapshot = ref(null)
 const settingsSaving = ref(false)
 const settingsError = ref('')
@@ -524,13 +576,51 @@ const branchFromMessage = async message => {
   finally { branchingMessage.value = null }
 }
 
+const sessionAction = ref(null)
+const openSessionAction = async action => {
+  if (action.id === 'mark-unread' || action.id === 'mark-read') {
+    const session = store.entries.get(action.session.sessionKey)
+    if (session) session.unread = action.id === 'mark-unread'
+    return
+  }
+  if (action.id === 'toggle-pin') {
+    const key = action.session.sessionKey
+    setSessionPinned(key, !pinnedSessions.value.includes(key))
+    return
+  }
+  try {
+    if (await ensureTrusted(action.session.workspace)) sessionAction.value = action
+  } catch (cause) {
+    error.value = cause.message
+  }
+}
+
+const forgetSession = key => {
+  setSessionPinned(key, false)
+  const wasCurrent = selectedKey.value === key
+  store.forget(key)
+  historySessions.value = historySessions.value.filter(item => item.sessionKey !== key)
+  const keep = item => item.sessionKey !== key
+  const previous = navHistory.value.slice(0, navIndex.value + 1).filter(keep)
+  navHistory.value = navHistory.value.filter(keep)
+  navIndex.value = Math.max(0, previous.length - 1)
+  if (wasCurrent) pushNav({ sessionKey: 'home' })
+  void refreshHistory()
+}
+
 const handleGlobalKeydown = event => {
-  if (trustRequest.value || bypassRequest.value) return
+  if (trustRequest.value || bypassRequest.value || sessionAction.value) return
+  if (infoModal.value && event.key === 'Escape') {
+    infoModal.value = null
+    return
+  }
+  if (settingsOpen.value) {
+    if (event.key === 'Escape' && !event.isComposing) settingsOpen.value = false
+    return
+  }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') {
     event.preventDefault()
     void newChat()
-  } else if (event.key === 'Escape' && infoModal.value) {
-    infoModal.value = null
   }
 }
 
@@ -539,6 +629,7 @@ onMounted(async () => {
   unsubscribe = window.agent?.onEvent(payload => {
     if (payload.sessionKey) {
       store.onEvent(payload)
+      if (payload.sessionKey === selectedKey.value && payload.event.type === 'submitted' && payload.event.manualCompact) scrollToBottom(true)
       if (payload.sessionKey === selectedKey.value && ['done', 'cancelled', 'error', 'exit'].includes(payload.event.type)) scrollToBottom()
       if (payload.event.type === 'done') {
         clearTimeout(historyTimer)
@@ -553,6 +644,8 @@ onMounted(async () => {
     }
     if (payload.type === 'settings') model.value = payload.model || ''
     if (payload.type === 'settings_saved') {
+      projectContexts.clear()
+      projectContexts.preload(firstProjects.value)
       settingsSaving.value = false
       settingsOpen.value = false
       settingsError.value = ''
@@ -693,22 +786,32 @@ const applyNavEntry = async entry => {
 }
 
 const goBack = async () => {
+  if (settingsOpen.value) {
+    if (settingsIndex.value) settingsIndex.value--
+    else settingsOpen.value = false
+    return
+  }
   if (navIndex.value <= 0) return
   navIndex.value -= 1
   await applyNavEntry(navHistory.value[navIndex.value])
 }
 const goForward = async () => {
+  if (settingsOpen.value) {
+    if (settingsIndex.value < settingsHistory.value.length - 1) settingsIndex.value++
+    return
+  }
   if (navIndex.value >= navHistory.value.length - 1) return
   navIndex.value += 1
   await applyNavEntry(navHistory.value[navIndex.value])
 }
 
 const handleMenuAction = action => {
+  if (['new-task', 'go-home', 'select-workspace'].includes(action)) settingsOpen.value = false
   if (action === 'new-task' || action === 'go-home') void newChat()
   else if (action === 'select-workspace') void pickWorkspace()
-  else if (action === 'open-settings') void openSettings()
+  else if (action === 'open-settings') settingsOpen.value ? selectSettingsPage('') : void openSettings()
   else if (action === 'close-window') void window.windowControls?.close()
-  else if (action === 'toggle-sidebar') sidebarOpen.value = !sidebarOpen.value
+  else if (action === 'toggle-sidebar') toggleSidebar()
   else if (action === 'cancel-run') cancel()
   else if (action === 'shortcuts') infoModal.value = 'shortcuts'
   else if (action === 'about') infoModal.value = 'about'
@@ -758,19 +861,17 @@ const newChat = async (recordNav = true) => {
   if (currentWorkspace.value) void window.agent.readSettings({ workspace: currentWorkspace.value }).catch(cause => { error.value = cause.message })
 }
 
-const openProjectSettings = async workspace => {
-  if (!workspace) return
-  if (currentWorkspace.value !== workspace) {
-    if (!await switchWorkspace(workspace)) return
-  }
-  await openSettings()
-}
+const openProjectSettings = workspace => showSettings(workspace)
+const openSettings = () => showSettings('')
 
-const openSettings = async () => {
-  if (!window.agent) return
-  if (!currentWorkspace.value && !await pickWorkspace()) return
+const showSettings = async project => {
+  settingsHistory.value = [project]
+  settingsIndex.value = 0
+  settingsSidebar.value = true
   settingsError.value = ''
   settingsOpen.value = true
+  if (!currentWorkspace.value || !window.agent) return
+  settingsSnapshot.value = null
   try {
     await window.agent.readSettings({ workspace: currentWorkspace.value })
   } catch (cause) {

@@ -134,6 +134,25 @@ function getMcpServerBaseUrlFromToolName(
 //   return stream
 // }
 
+function stripRedundantToolResultBase64(toolUseResult: unknown): unknown {
+	if (!toolUseResult || typeof toolUseResult !== 'object') {
+		return toolUseResult
+	}
+	const record = toolUseResult as Record<string, unknown>
+	if (record.type !== 'image' && record.type !== 'pdf') {
+		return toolUseResult
+	}
+	const file = record.file
+	if (!file || typeof file !== 'object' || !('base64' in file)) {
+		return toolUseResult
+	}
+	const { base64: _omitted, ...fileRest } = file as Record<string, unknown>
+	return {
+		...record,
+		file: fileRest,
+	}
+}
+
 export async function* runToolUse(
 	toolUse: ToolUseBlock,
 	assistantMessage: AssistantMessage,
@@ -479,7 +498,7 @@ export async function* runToolUse(
 				content: contentBlocks,
 				imagePasteIds: allowImageIds,
 				toolUseResult:
-					toolUseResult,
+					stripRedundantToolResultBase64(toolUseResult),
 				mcpMeta: mcpMeta,
 				sourceToolAssistantUUID: assistantMessage.uuid,
 				}),

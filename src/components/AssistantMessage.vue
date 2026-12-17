@@ -8,6 +8,7 @@
   <div v-if="message.attachmentLoading" class="attachment-loading">
     正在读取附件<span class="loading-dots">···</span>
   </div>
+  <CompactionStatus v-if="message.compaction && message.compaction !== 'running'" :status="message.compaction" />
   <MarkdownMessage v-if="message.content" :text="message.content" :streaming="message.status === 'running'" />
   <ChangedFilesSummary
     v-if="message.status !== 'running'"
@@ -33,6 +34,7 @@
 
 <script setup>
 import AgentRun from './AgentRun.vue'
+import CompactionStatus from './CompactionStatus.vue'
 import MarkdownMessage from './MarkdownMessage.vue'
 import ChangedFilesSummary from './ChangedFilesSummary.vue'
 import MessageActions from './MessageActions.vue'

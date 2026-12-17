@@ -15,7 +15,8 @@ const normalizeWorkspaceKey = workspace => {
   return value.replace(/\/+$/, '') || value
 }
 
-export function buildSessionProjects(history, live, currentWorkspace = '') {
+export function buildSessionProjects(history, live, currentWorkspace = '', pinnedSessions = []) {
+  const ranks = new Map(pinnedSessions.map((key, index) => [key, index]))
   const projects = new Map()
   for (const entry of [...history, ...live]) {
     const workspace = entry.workspace || currentWorkspace
@@ -30,11 +31,17 @@ export function buildSessionProjects(history, live, currentWorkspace = '') {
   if (currentWorkspace && !projects.has(currentWorkspace)) projects.set(currentWorkspace, new Map())
   return [...projects].map(([workspace, sessions]) => {
     const ordered = [...sessions.values()].sort(compareSessionDates)
+    // 先记录项目最近活动，再在项目内部排列置顶会话。
+    const date = ordered[0]?.date || ''
+    if (ranks.size) {
+      for (const session of ordered) session.pinned = ranks.has(session.sessionKey)
+      ordered.sort((a, b) => (ranks.get(a.sessionKey) ?? ranks.size) - (ranks.get(b.sessionKey) ?? ranks.size))
+    }
     return {
       workspace,
       name: workspace.split(/[\\/]/).filter(Boolean).pop() || workspace,
       sessions: ordered,
-      date: ordered[0]?.date || ''
+      date
     }
   }).sort(compareSessionDates)
 }

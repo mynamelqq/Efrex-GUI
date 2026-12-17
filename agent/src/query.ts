@@ -329,6 +329,7 @@ async function* queryLoop(
           messagesForQuery = buildPostCompactMessages(
             predictiveResult.compactionResult,
           )
+          for (const message of messagesForQuery) yield message
           tracking = tracking
             ? {
                 ...tracking,

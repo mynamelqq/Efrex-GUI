@@ -94,15 +94,16 @@
           @preview="$emit('preview-images', $event)"
         />
 
-        <textarea
+        <CommandTextarea
+          :session="sessionTarget"
+          :workspace="workspace"
           ref="textareaRef"
           v-model="draft"
-          rows="2"
           aria-label="输入任务指令"
           placeholder="描述要执行的任务，Ctrl+Enter 运行"
           @paste="handlePaste"
-          @keydown.ctrl.enter.prevent="submit"
-        ></textarea>
+          @submit="submit"
+        />
 
         <div class="composer-toolbar">
           <div class="composer-left">
@@ -164,7 +165,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import AttachmentStrip from './AttachmentStrip.vue'
-import { useAutoResizeTextarea } from '../composables/useAutoResizeTextarea.js'
+import CommandTextarea from './CommandTextarea.vue'
 import { usePasteAttachments } from '../composables/usePasteAttachments.js'
 import { getNameFromPath } from '../utils/imagePaste.js'
 import { workspaceKey } from '../utils/workspace.js'
@@ -197,8 +198,6 @@ const draft = computed({
   set: value => emit('update:modelValue', value)
 })
 
-useAutoResizeTextarea(textareaRef, () => draft.value)
-
 const attachments = computed({
   get: () => props.attachments,
   set: value => emit('update:attachments', value)
@@ -219,8 +218,10 @@ const {
 })
 
 const submit = () => {
-  if (props.busy || (!draft.value.trim() && !attachments.value.length)) return
-  emit('send', { text: draft.value.trim(), ...buildPayload(), rawAttachments: [...attachments.value] })
+  if (textareaRef.value?.runCommand()) return
+  const skills = textareaRef.value?.getSkills?.() || []
+  if (props.busy || (!draft.value.trim() && !attachments.value.length && !skills.length)) return
+  emit('send', { text: draft.value.trim(), skills, ...buildPayload(), rawAttachments: [...attachments.value] })
 }
 
 const attachmentPicker = ref(null)

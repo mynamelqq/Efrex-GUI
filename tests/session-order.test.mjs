@@ -5,6 +5,22 @@ import { SessionProcessManager } from '../desktop/session-manager.js'
 import { buildSessionProjects, syncProjectOrder } from '../src/session-order.js'
 import { workspaceKey } from '../src/utils/workspace.js'
 
+test('pins stay inside their own project and unpinning restores activity order', () => {
+  const history = [
+    { id: 'old', sessionKey: 'a-old', workspace: 'a', date: '2026-12-01' },
+    { id: 'other', sessionKey: 'a-other', workspace: 'a', date: '2026-12-02' },
+    { id: 'new', sessionKey: 'a-new', workspace: 'a', date: '2026-12-05' },
+    { id: 'old', sessionKey: 'b-old', workspace: 'b', date: '2026-12-01' },
+    { id: 'new', sessionKey: 'b-new', workspace: 'b', date: '2026-12-04' }
+  ]
+  const [a, b] = buildSessionProjects(history, [], '', ['a-old', 'a-other'])
+  assert.equal(a.workspace, 'a')
+  assert.equal(a.date, '2026-12-05')
+  assert.deepEqual(a.sessions.map(item => item.id), ['old', 'other', 'new'])
+  assert.deepEqual(b.sessions.map(item => item.id), ['new', 'old'])
+  assert.deepEqual(buildSessionProjects(history, [], '', ['a-other'])[0].sessions.map(item => item.id), ['other', 'new', 'old'])
+})
+
 test('projects and sessions use newest activity after merging disk history with stale live metadata', () => {
   const history = [
     { id: 'old', workspace: 'a', date: '2026-12-01T00:00:00Z' },

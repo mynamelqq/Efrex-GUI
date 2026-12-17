@@ -1010,6 +1010,8 @@ export const getClaudeTempDir = memoize(function getClaudeTempDir(): string {
 export const getBundledSkillsRoot = memoize(
   function getBundledSkillsRoot(): string {
     const nonce = randomBytes(16).toString('hex')
-    return join(getClaudeTempDir(), 'bundled-skills', MACRO.VERSION, nonce)
+    const version =
+      typeof MACRO !== 'undefined' && MACRO?.VERSION ? MACRO.VERSION : 'dev'
+    return join(getClaudeTempDir(), 'bundled-skills', version, nonce)
   },
 )

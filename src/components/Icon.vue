@@ -10,6 +10,12 @@ const props = defineProps({
 })
 
 const icons = {
+  trash: '<path d="M3.5 6.5h17M9 6.5V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1.5M6 6.5l.8 12.6a2 2 0 0 0 2 1.9h6.4a2 2 0 0 0 2-1.9L18 6.5M10 10.5v6M14 10.5v6"/>',
+  personalize: '<path d="M4 7h5m4 0h7M4 17h9m4 0h3"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/>',
+  context: '<circle cx="12" cy="12" r="9"/><path d="M12 3v9h9"/>',
+  enter: '<path d="M20 5v7a2 2 0 0 1-2 2H4m5-5-5 5 5 5"/>',
+  power: '<path d="M12 3v9M6.5 5.8a9 9 0 1 0 11 0"/>',
+  server: '<rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h1M7 17h1"/>',
   loader: '<circle class="loader-track" cx="12" cy="12" r="8.5"/><circle class="loader-arc" cx="12" cy="12" r="8.5"/>',
   clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/>',
   home: '<path d="M3 10.5 12 3l9 7.5M6.75 9.5V21h10.5V9.5"/>',
@@ -24,6 +30,7 @@ const icons = {
   book: '<path d="M12 6.5c-2-1.4-4.7-2-8-1.5v13c3.3-.5 6 .1 8 1.5 2-1.4 4.7-2 8-1.5V5c-3.3-.5-6 .1-8 1.5Zm0 0v13"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
   check: '<path d="m4 12 5 5L20 6"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m4 7 7 5a1.7 1.7 0 0 0 2 0l7-5"/>',
   chat: '<path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.4-3.1A7.5 7.5 0 1 1 20 11.5Z"/>',
   flow: '<path d="M7 6h3v3H7zM14 15h3v3h-3zM14 6h3v3h-3zM10 7.5h4M8.5 9.5v5h7V15"/>',
   settings: '<path d="m12 3 1.4 2.7 3-.1.8 2.9 2.6 1.5-1.5 2.6 1.5 2.6-2.6 1.5-.8 2.9-3-.1L12 21l-1.4-2.7-3 .1-.8-2.9-2.6-1.5 1.5-2.6L3.2 10l2.6-1.5.8-2.9 3 .1L12 3Zm0 5a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"/>',
@@ -67,7 +74,9 @@ const icons = {
   diff: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M12 7.5v5M9.5 10h5M9.5 15.5h5"/>',
   'wrap-text': '<path d="M4 6h16M4 12h11.5a3 3 0 0 1 0 6H12m2-2-2 2 2 2M4 18h4"/>',
   fold: '<path d="m7 4.5 5 5 5-5M7 19.5l5-5 5 5"/>',
-  unfold: '<path d="m7 9.5 5-5 5 5M7 14.5l5 5 5-5"/>'
+  unfold: '<path d="m7 9.5 5-5 5 5M7 14.5l5 5 5-5"/>',
+  filter: '<path d="M4.5 7h15M7.5 12h9M10.5 17h3"/>',
+  skill: '<path d="M12 3.5 13.7 8.8 19 10.5 13.7 12.2 12 17.5 10.3 12.2 5 10.5 10.3 8.8 12 3.5Z"/><path d="M18 16.5v3M16.5 18h3"/>'
 }
 
 const path = computed(() => icons[props.name] || '')

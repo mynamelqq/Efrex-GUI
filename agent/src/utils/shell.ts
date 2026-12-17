@@ -120,6 +120,8 @@ export async function exec(
     const childProcess = spawn(binShell, shellArgs, {
       env: {
         ...subprocessEnv(),
+        NO_COLOR: '1',
+        FORCE_COLOR: '0',
         SHELL: shellType === 'bash' ? binShell : undefined,
         GIT_EDITOR: 'true',
         CLAUDECODE: '1',

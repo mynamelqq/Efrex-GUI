@@ -37,7 +37,7 @@ export function useSessionStore(api) {
     decideBypass(false)
     if (!ready || !api.saveSelection) return
     void api.saveSelection({ sessionKey: key }).catch(error => {
-      entries.get(key).error = `会话选择保存失败：${error.message}`
+      if (entries.has(key)) entries.get(key).error = `会话选择保存失败：${error.message}`
     })
   }, { flush: 'sync' })
 
@@ -129,9 +129,19 @@ export function useSessionStore(api) {
     target.unread = false
     if (target.loaded) return
     loading.add(key)
-    try { install(await api.load({ sessionKey: key })) }
+    try {
+      const snapshot = await api.load({ sessionKey: key })
+      if (entries.get(key) === target) install(snapshot)
+    }
     catch (error) { target.error = error.message }
     finally { loading.delete(key) }
+  }
+
+  const forget = key => {
+    if (selectedKey.value === key) selectedKey.value = 'home'
+    drafts.untrack(key)
+    pending.delete(key)
+    entries.delete(key)
   }
 
   const dispatch = async (target, payload, rawDraft = { text: target.draft, attachments: target.attachments }, consumeDraft = true) => {
@@ -151,6 +161,7 @@ export function useSessionStore(api) {
         text: payload.text,
         attachments: payload.attachments && [...payload.attachments],
         images: payload.images?.map(image => ({ ...image })),
+        skills: payload.skills && [...payload.skills],
         sessionKey: target.sessionKey,
         submissionId: crypto.randomUUID(),
         rawDraft: { text: draftText, attachments: rawDraft.attachments.map(drafts.serializeAttachment) }
@@ -172,7 +183,7 @@ export function useSessionStore(api) {
   const slot = field => computed({ get: () => current.value[field], set: value => { current.value[field] = value } })
   return {
     entries, selectedKey, current, initialized, initialize, onEvent, install, create, select, send, sendQueuedNow, removeQueuedMessage, editQueuedMessage, flushDrafts, slot,
-    setPermissionMode, bypassRequest, decideBypass,
+    forget, setPermissionMode, bypassRequest, decideBypass,
     changingPermissionMode: computed(() => permissionChanges.has(selectedKey.value)),
     busy: computed(() => activeStatuses.has(current.value.status) || sending.has(selectedKey.value)),
     sessionLoading: computed(() => loading.has(selectedKey.value)),

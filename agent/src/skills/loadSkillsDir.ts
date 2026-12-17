@@ -1,5 +1,7 @@
-import { readdir, readFile, realpath } from 'fs/promises'
+import { execFile } from 'child_process'
+import { readdir, readFile, realpath, stat } from 'fs/promises'
 import ignore from 'ignore'
+import { extractDescriptionFromMarkdown, parseSkillPaths } from './skillMetadata.js'
 import memoize from 'lodash/memoize.js'
 import {
   basename,
@@ -35,13 +37,12 @@ import {
   parseBooleanFrontmatter,
   parseFrontmatter,
   parseShellFrontmatter,
-  splitPathInFrontmatter,
 } from '../utils/frontmatterParser.js'
 import { logError } from '../utils/log.js'
 import type { SettingSource } from '../utils/settings/constants.js'
 import { isSettingSourceEnabled } from '../utils/settings/constants.js'
 import { createSignal } from '../utils/signal.js'
-import { extractDescriptionFromMarkdown, getProjectDirsUpToHome, loadMarkdownFilesForSubdir, MarkdownFile } from 'src/utils/markdownConfigLoader.js'
+import { getProjectDirsUpToHome, loadMarkdownFilesForSubdir, MarkdownFile } from 'src/utils/markdownConfigLoader.js'
 import { parseArgumentNames, substituteArguments } from 'src/utils/argumentSubstitution.js'
 // Names of skills that have been activated (survives cache clears within a session)
 const activatedConditionalSkillNames = new Set<string>()
@@ -56,6 +57,7 @@ export type LoadedFrom =
   | 'mcp'
 // State for dynamically discovered skills
 const dynamicSkillDirs = new Set<string>()
+const loadedDynamicDirs = new Set<string>()
 const dynamicSkills = new Map<string, Command>()
 /**
  * Returns a claude config directory path for a given source.
@@ -107,30 +109,6 @@ async function getFileIdentity(filePath: string): Promise<string | null> {
 type SkillWithPath = {
   skill: Command
   filePath: string
-}
-/**
- * Parse paths frontmatter from a skill, using the same format as CLAUDE.md rules.
- * Returns undefined if no paths are specified or if all patterns are match-all.
- */
-function parseSkillPaths(frontmatter: FrontmatterData): string[] | undefined {
-  if (!frontmatter.paths) {
-    return undefined
-  }
-
-  const patterns = splitPathInFrontmatter(frontmatter.paths)
-    .map(pattern => {
-      // Remove /** suffix - ignore library treats 'path' as matching both
-      // the path itself and everything inside it
-      return pattern.endsWith('/**') ? pattern.slice(0, -3) : pattern
-    })
-    .filter((p: string) => p.length > 0)
-
-  // If all patterns are ** (match-all), treat as no paths (undefined)
-  if (patterns.length === 0 || patterns.every((p: string) => p === '**')) {
-    return undefined
-  }
-
-  return patterns
 }
 
 /**
@@ -687,4 +665,202 @@ async function loadSkillsFromCommandsDir(
  */
 export function getDynamicSkills(): Command[] {
   return Array.from(dynamicSkills.values())
+}
+
+// Signal fired when dynamic skills are loaded or conditional skills are activated
+const skillsLoaded = createSignal()
+
+export function clearSkillCaches(preserveActivation = false): void {
+  getSkillDirCommands.cache?.clear?.()
+  loadMarkdownFilesForSubdir.cache?.clear?.()
+  conditionalSkills.clear()
+  if (!preserveActivation) activatedConditionalSkillNames.clear()
+}
+
+export function clearDynamicSkills(): void {
+  dynamicSkillDirs.clear()
+  loadedDynamicDirs.clear()
+  dynamicSkills.clear()
+}
+
+export function getLoadedDynamicDirs(): string[] {
+  return [...loadedDynamicDirs]
+}
+
+export async function refreshDynamicSkills(): Promise<void> {
+  const dirs = getLoadedDynamicDirs()
+  dynamicSkills.clear()
+  if (dirs.length) await loadDynamicDirectories(dirs)
+}
+
+export { getSkillDirCommands as getCommandDirCommands }
+export { clearSkillCaches as clearCommandCaches }
+export { transformSkillFiles }
+
+/**
+ * Register a callback to be invoked when dynamic skills are loaded.
+ * Returns an unsubscribe function.
+ */
+export function onDynamicSkillsLoaded(callback: () => void): () => void {
+  return skillsLoaded.subscribe(() => {
+    try {
+      callback()
+    } catch (error) {
+      logError(error)
+    }
+  })
+}
+
+async function isPathGitignored(dirPath: string, cwd: string): Promise<boolean> {
+  return new Promise(resolve => {
+    execFile(
+      'git',
+      ['check-ignore', '-q', dirPath],
+      { cwd },
+      err => {
+        resolve(err === null)
+      },
+    )
+  })
+}
+
+/**
+ * Discovers skill directories by walking up from file paths to cwd.
+ * Only discovers directories below cwd (cwd-level skills are loaded at startup).
+ */
+export async function discoverSkillDirsForPaths(
+  filePaths: string[],
+  cwd: string,
+): Promise<string[]> {
+  const resolvedCwd = cwd.endsWith(pathSep) ? cwd.slice(0, -1) : cwd
+  const newDirs: string[] = []
+
+  for (const filePath of filePaths) {
+    let currentDir = dirname(filePath)
+
+    while (currentDir.startsWith(resolvedCwd + pathSep)) {
+      const skillDir = join(currentDir, '.efrex', 'skills')
+
+      if (!dynamicSkillDirs.has(skillDir)) {
+        dynamicSkillDirs.add(skillDir)
+        try {
+          await stat(skillDir)
+          if (await isPathGitignored(currentDir, resolvedCwd)) {
+            logForDebugging(
+              `[skills] Skipped gitignored skills dir: ${skillDir}`,
+            )
+            continue
+          }
+          newDirs.push(skillDir)
+        } catch {
+          // Directory doesn't exist — already recorded above, continue
+        }
+      }
+
+      const parent = dirname(currentDir)
+      if (parent === currentDir) break
+      currentDir = parent
+    }
+  }
+
+  return newDirs.sort(
+    (a, b) => b.split(pathSep).length - a.split(pathSep).length,
+  )
+}
+
+/**
+ * Loads skills from the given directories and merges them into the dynamic skills map.
+ * Skills from directories closer to the file (deeper paths) take precedence.
+ */
+export async function addSkillDirectories(dirs: string[]): Promise<void> {
+  if (!isSettingSourceEnabled('projectSettings')) {
+    logForDebugging(
+      '[skills] Dynamic skill discovery skipped: projectSettings disabled',
+    )
+    return
+  }
+  if (dirs.length === 0) {
+    return
+  }
+
+  await loadDynamicDirectories(dirs)
+  skillsLoaded.emit()
+}
+
+async function loadDynamicDirectories(dirs: string[]): Promise<void> {
+  for (const dir of dirs) loadedDynamicDirs.add(dir)
+  const loadedSkills = await Promise.all(
+    dirs.map(dir => loadSkillsFromSkillsDir(dir, 'projectSettings')),
+  )
+
+  // Process in reverse order (shallower first) so deeper paths override
+  for (let i = loadedSkills.length - 1; i >= 0; i--) {
+    for (const { skill } of loadedSkills[i] ?? []) {
+      if (skill.type === 'prompt') {
+        dynamicSkills.set(skill.name, skill)
+      }
+    }
+  }
+
+  const newSkillCount = loadedSkills.flat().length
+  if (newSkillCount > 0) {
+    logForDebugging(
+      `[skills] Dynamically discovered ${newSkillCount} skills from ${dirs.length} directories`,
+    )
+  }
+
+}
+
+/**
+ * Activates conditional skills (skills with paths frontmatter) whose path
+ * patterns match the given file paths. Activated skills are added to the
+ * dynamic skills map, making them available to the model.
+ */
+export function activateConditionalSkillsForPaths(
+  filePaths: string[],
+  cwd: string,
+): string[] {
+  if (conditionalSkills.size === 0) {
+    return []
+  }
+
+  const activated: string[] = []
+
+  for (const [name, skill] of conditionalSkills) {
+    if (skill.type !== 'prompt' || !skill.paths || skill.paths.length === 0) {
+      continue
+    }
+
+    const skillIgnore = ignore().add(skill.paths)
+    for (const filePath of filePaths) {
+      const relativePath = isAbsolute(filePath)
+        ? relative(cwd, filePath)
+        : filePath
+
+      if (
+        !relativePath ||
+        relativePath.startsWith('..') ||
+        isAbsolute(relativePath)
+      ) {
+        continue
+      }
+
+      if (skillIgnore.ignores(relativePath)) {
+        dynamicSkills.set(name, skill)
+        conditionalSkills.delete(name)
+        activatedConditionalSkillNames.add(name)
+        activated.push(name)
+        logForDebugging(
+          `[skills] Activated conditional skill '${name}' (matched path: ${relativePath})`,
+        )
+        break
+      }
+    }
+  }
+
+  if (activated.length > 0) {
+    skillsLoaded.emit()
+  }
+
+  return activated
 }

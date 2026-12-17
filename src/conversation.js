@@ -36,6 +36,7 @@ export const appendReasoning = (assistant, text, now = Date.now()) => {
   if (assistant.currentStep.startedAt == null) assistant.currentStep.startedAt = now
   assistant.currentStep.reasoning += text
   assistant.attachmentLoading = false
+  if (assistant.compaction === 'running') assistant.compaction = null
 }
 
 export const appendText = (assistant, text) => {
@@ -158,6 +159,9 @@ export const applyAgentEvent = (assistant, payload, now = Date.now()) => {
   if (!event) return
   if (event.type === 'attachment_loading') assistant.attachmentLoading = true
   if (event.type === 'attachment_loaded') assistant.attachmentLoading = false
+  if (event.type === 'compact_start') assistant.compaction = 'running'
+  if (event.type === 'compact_end') assistant.compaction = event.failed ? 'failed' : null
+  if (event.type === 'system' && event.subtype === 'compact_boundary') assistant.compaction = 'done'
   if (event.type === 'reasoning') appendReasoning(assistant, event.content || event.text || '', now)
   if (event.type === 'text') appendText(assistant, event.content || event.text || '')
   if (event.type === 'step_start') startStep(assistant, now)
@@ -212,7 +216,13 @@ export const restoreConversation = (flat, now = Date.now()) => {
       }
       continue
     }
+    if (item.role === 'compact' && item.manual) {
+      finishTurn()
+      result.push({ role: 'compact', status: 'done' })
+      continue
+    }
     if (!assistant) { assistant = createAssistant(null); result.push(assistant) }
+    if (item.role === 'compact') assistant.compaction = 'done'
     if (item.role === 'tool') {
       if (item.sourceUuid) assistant.sourceUuid = item.sourceUuid
       const tool = addTool(assistant, { id: item.id, name: item.name, input: item.input })

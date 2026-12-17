@@ -6,17 +6,19 @@
       @reselect="reselectAttachment"
       @preview="$emit('preview-images', $event)"
     />
-    <textarea
+    <CommandTextarea
+      :session="sessionTarget"
+      :workspace="sessionTarget?.workspace || ''"
       ref="textareaRef"
       v-model="draft"
-      rows="2"
       aria-label="输入后续指令"
       aria-keyshortcuts="Shift+Tab Control+Enter"
       placeholder="输入后续指令，Ctrl+Enter 运行"
       @paste="onPaste"
-      @keydown.ctrl.enter.prevent="submit"
+      @submit="submit"
+      @branch="emit('branch', $event)"
       @keydown.shift.tab.exact="cyclePermissionMode"
-    ></textarea>
+    />
     <div class="chat-compose-toolbar">
       <div class="chat-compose-tools">
         <button
@@ -68,7 +70,7 @@ import { computed, ref } from 'vue'
 import Icon from './Icon.vue'
 import AttachmentStrip from './AttachmentStrip.vue'
 import PermissionModePicker from './PermissionModePicker.vue'
-import { useAutoResizeTextarea } from '../composables/useAutoResizeTextarea.js'
+import CommandTextarea from './CommandTextarea.vue'
 import { usePasteAttachments } from '../composables/usePasteAttachments.js'
 
 const props = defineProps({
@@ -86,6 +88,7 @@ const emit = defineEmits([
   'update:modelValue',
   'update:attachments',
   'send',
+  'branch',
   'cancel',
   'change-permission-mode',
   'open-settings',
@@ -113,8 +116,6 @@ const draft = computed({
   set: value => emit('update:modelValue', value)
 })
 
-useAutoResizeTextarea(textareaRef, () => draft.value)
-
 const attachments = computed({
   get: () => props.attachments,
   set: value => emit('update:attachments', value)
@@ -135,8 +136,10 @@ const pickFiles = async () => {
 const onPaste = event => handlePaste(event, () => draft.value, next => { draft.value = next })
 
 const submit = () => {
-  if (disabled.value || (!draft.value.trim() && !attachments.value.length)) return
+  if (textareaRef.value?.runCommand()) return
+  const skills = textareaRef.value?.getSkills?.() || []
+  if (disabled.value || (!draft.value.trim() && !attachments.value.length && !skills.length)) return
   const rawAttachments = [...attachments.value]
-  emit('send', { text: draft.value.trim(), ...buildPayload(), rawAttachments })
+  emit('send', { text: draft.value.trim(), skills, ...buildPayload(), rawAttachments })
 }
 </script>

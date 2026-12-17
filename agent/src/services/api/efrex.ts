@@ -503,6 +503,7 @@ async function* executeNonStreamingRequest(params: {
       model: params.model,
       content: normalizeContentFromAPI(contentBlocks, params.tools),
       usage: {
+        input_tokens_include_cache: true,
         input_tokens: usage.prompt_tokens ?? 0,
         output_tokens: usage.completion_tokens ?? 0,
         cache_creation_input_tokens: 0,

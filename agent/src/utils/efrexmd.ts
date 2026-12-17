@@ -197,16 +197,16 @@ function parseFrontmatterPaths(rawContent: string): {//paths: src/*.{ts,tsx}, do
     return { content }
   }
 
-  const patterns = splitPathInFrontmatter(frontmatter.paths)//路径模式解析 (splitPathInFrontmatter & expandBraces)
+  const patterns = splitPathInFrontmatter(frontmatter.paths)//路径模式解析 (splitPathInFrontmatter & expandBraces)模式
     .map(pattern => {
-      // Remove /** suffix - ignore library treats 'path' as matching both
-      // the path itself and everything inside it
+      // 删除 /**后缀 -忽略库将“路径”视为与两者匹配
+      // 路径本身以及其中的所有内容
       return pattern.endsWith('/**') ? pattern.slice(0, -3) : pattern
     })
     .filter((p: string) => p.length > 0)
 
-  // If all patterns are ** (match-all), treat as no globs (undefined)
-  // This means the file applies to all paths
+  // 如果所有模式都是 **（全部匹配），则视为无 glob（未定义）
+  // 这意味着该文件适用于所有路径
   if (patterns.length === 0 || patterns.every((p: string) => p === '**')) {
     return { content }
   }
@@ -224,34 +224,34 @@ function parseMemoryFileContent(//
   includeBasePath?: string,
 ): { info: MemoryFileInfo | null; includePaths: string[] } {
   // Skip non-text files to prevent loading binary data (images, PDFs, etc.) into memory
-  const ext = extname(filePath).toLowerCase()
-  if (ext && !TEXT_FILE_EXTENSIONS.has(ext)) {
+  const ext = extname(filePath).toLowerCase()//扩展名
+  if (ext && !TEXT_FILE_EXTENSIONS.has(ext)) {//如果引用了不允许的文件
     logForDebugging(`Skipping non-text file in @include: ${filePath}`)
     return { info: null, includePaths: [] }
   }
 
-  const { content: withoutFrontmatter, paths } =parseFrontmatterPaths(rawContent)
-
+  const { content: withoutFrontmatter, paths } =parseFrontmatterPaths(rawContent)//解析出frontmatter中的路径模式和内容
+  //从正文去掉 HTML 注释，以及找出正文中的 @路径 引用
   // Lex once so strip and @include-extract share the same tokens. gfm:false
   // is required by extract (so ~/path doesn't tokenize as strikethrough) and
   // doesn't affect strip (html blocks are a CommonMark rule).
-  const hasComment = withoutFrontmatter.includes('<!--')
-  const tokens =
+  const hasComment = withoutFrontmatter.includes('<!--')//正文如果有注释
+  const tokens =//先做一个便宜的检查：正文里有没有注释起始符。它只是决定是否需要尝试清理注释。
     hasComment || includeBasePath !== undefined
       ? new Lexer({ gfm: false }).lex(withoutFrontmatter)
-      : undefined
+      : undefined//把 Markdown 解析成 tokens 这样提取引用时可以跳过代码块和注释里的 @路径。gfm: false 是为了避免 ~/path 被 GFM 的删除线语法干扰。
 
   // Only rebuild via tokens when a comment actually needs stripping —
   // marked normalises \r\n during lex, so round-tripping a CRLF file
   // through token.raw would spuriously flip contentDiffersFromDisk.
-  const strippedContent =
+  const strippedContent =//只有可能存在注释时，才通过 tokens 重建正文并去掉注释
     hasComment && tokens
       ? stripHtmlCommentsFromTokens(tokens).content
       : withoutFrontmatter
 
   const includePaths =
     tokens && includeBasePath !== undefined
-      ? extractIncludePathsFromTokens(tokens, includeBasePath)
+      ? extractIncludePathsFromTokens(tokens, includeBasePath)//提取正文中的 @路径 引用，并解析为绝对路径 includePaths 是接下来要递归读取的文件路径列表。
       : []
 
   // Truncate MEMORY.md entrypoints to the line AND byte caps
@@ -275,33 +275,33 @@ function parseMemoryFileContent(//
   }
 }
 /**
- * Recursively processes a memory file and all its @include references
- * Returns an array of MemoryFileInfo objects with includes first, then main file
+ * 递归处理内存文件及其所有 @include 引用
+ * 返回一个 MemoryFileInfo 对象数组，首先包含文件，然后包含主文件
  */
-export async function processMemoryFile(
+export async function processMemoryFile(//递归函数
   filePath: string,
   type: MemoryType,
   processedPaths: Set<string>,
   includeExternal: boolean,
-  depth: number = 0,
-  parent?: string,
+  depth: number = 0,//深度
+  parent?: string,//引用文件的父亲
 ): Promise<MemoryFileInfo[]> {
   // Skip if already processed or max depth exceeded.
   // Normalize paths for comparison to handle Windows drive letter casing
   // differences (e.g., C:\Users vs c:\Users).
   const normalizedPath = normalizePathForComparison(filePath)//
-  if (processedPaths.has(normalizedPath) || depth >= MAX_INCLUDE_DEPTH) {//最大深度 如果已经处理过了
+  if (processedPaths.has(normalizedPath) || depth >= MAX_INCLUDE_DEPTH) {//最大深度 集合里面有：已经处理过了
     return []
   }
   // Resolve symlink path early for @import resolution
   const { resolvedPath, isSymlink } = safeResolvePath(filePath)//安全解析链接
 
-  processedPaths.add(normalizedPath)
+  processedPaths.add(normalizedPath)//加入集合，避免重复处理
   if (isSymlink) {
     processedPaths.add(normalizePathForComparison(resolvedPath))//增加链接路径
   }
 
-  const { info: memoryFile, includePaths: resolvedIncludePaths } =//返回解析得到的包含的路径
+  const { info: memoryFile, includePaths: resolvedIncludePaths } =//返回解析得到的包含的引用路径
     await safelyReadMemoryFileAsync(filePath, type, resolvedPath)
   if (!memoryFile || !memoryFile.content.trim()) {
     return []
@@ -315,10 +315,10 @@ export async function processMemoryFile(
   const result: MemoryFileInfo[] = []
 
   // Add the main file first (parent before children)
-  result.push(memoryFile)
+  result.push(memoryFile)//先加入主要的文件
 
   for (const resolvedIncludePath of resolvedIncludePaths) {//遍历每个include路径，去重，然后递归找文件
-    const isExternal = !pathInOriginalCwd(resolvedIncludePath)
+    const isExternal = !pathInOriginalCwd(resolvedIncludePath)//是不是非本项目的文件
     if (isExternal && !includeExternal) {
       continue
     }
@@ -349,7 +349,7 @@ async function safelyReadMemoryFileAsync(
   includeBasePath?: string,
 ): Promise<{ info: MemoryFileInfo | null; includePaths: string[] }> {
   try {
-    const rawContent = await readFile(filePath,{ encoding: 'utf-8' })
+    const rawContent = await readFile(filePath,{ encoding: 'utf-8' })//直接读取文件
     return parseMemoryFileContent(rawContent, filePath, type, includeBasePath)
   } catch (error) {
     handleMemoryFileReadError(error, filePath)
@@ -371,7 +371,7 @@ export const getMemoryFiles = memoize(
 
     // Process User file (only if userSettings is enabled)
     if (isSettingSourceEnabled('userSettings')) {
-      const userEfrexMd = getMemoryPath('User')
+      const userEfrexMd = getMemoryPath('User')//  ~/.efrex/Efrex.md
       result.push(
         ...(await processMemoryFile(
           userEfrexMd,
@@ -381,8 +381,8 @@ export const getMemoryFiles = memoize(
         )),
       )
     }
-
-    // Then process Project and Local files
+    //*列出工作目录及其父目录。**从 getOriginalCwd() 一直向上走，但不把磁盘根目录加入列表；随后反转数组，按“父目录 → 当前目录”的顺序处理
+    // 然后处理Project和Local文件
     const dirs: string[] = []
     const originalCwd = getOriginalCwd()
     let currentDir = originalCwd
@@ -391,7 +391,8 @@ export const getMemoryFiles = memoize(
       dirs.push(currentDir)
       currentDir = dirname(currentDir)
     }
-
+// 假设 originalCwd 是 E:\repo\app：
+// 循环结束时：dirs = [E:\repo\app, E:\repo]
     // When running from a git worktree nested inside its main repo (e.g.,
     // .claude/worktrees/<name>/ from `claude -w`), the upward walk passes
     // through both the worktree root and the main repo root. Both contain
@@ -401,9 +402,9 @@ export const getMemoryFiles = memoize(
     // already has its own checkout. CLAUDE.local.md is gitignored so it only
     // exists in the main repo and is still loaded.
     // See: https://github.com/anthropics/claude-code/issues/29599
-    const gitRoot = findGitRoot(originalCwd)
+    const gitRoot = findGitRoot(originalCwd)//找到当前工作目录所在的git仓库根目录
     const canonicalRoot = findCanonicalGitRoot(originalCwd)
-    const isNestedWorktree =
+    const isNestedWorktree =//
       gitRoot !== null &&
       canonicalRoot !== null &&
       normalizePathForComparison(gitRoot) !==
@@ -414,14 +415,14 @@ export const getMemoryFiles = memoize(
     for (const dir of dirs.reverse()) {
       // In a nested worktree, skip checked-in files from the main repo's
       // working tree (dirs inside canonicalRoot but outside the worktree).
-      const skipProject =
-        isNestedWorktree &&
+      const skipProject =//进入 worktree 自身后，skipProject 就是 false。
+        isNestedWorktree &&//扫描到 E:\repo 时会跳过它的 Project 文件；扫描到 E:\repo\.claude\worktrees\feature 时会读取 worktree 自己的 Project 文件。
         pathInWorkingPath(dir, canonicalRoot) &&
         !pathInWorkingPath(dir, gitRoot)
 
-      // Try reading CLAUDE.md (Project) - only if projectSettings is enabled
+      // Try reading AGENTS.md (Project) - only if projectSettings is enabled
       if (isSettingSourceEnabled('projectSettings') && !skipProject) {
-        const projectPath = join(dir, 'Efrex.md')
+        const projectPath = join(dir, 'AGENTS.md')
         result.push(
           ...(await processMemoryFile(
             projectPath,
@@ -431,8 +432,8 @@ export const getMemoryFiles = memoize(
           )),
         )
 
-        // Try reading .claude/CLAUDE.md (Project)
-        const dotEfrexPath = join(dir, '.efrex', 'EFREX.md')
+        // Try reading .efrex/AGENTS.md (Project)
+        const dotEfrexPath = join(dir, '.efrex', 'AGENTS.md')
         result.push(
           ...(await processMemoryFile(
             dotEfrexPath,
@@ -442,9 +443,9 @@ export const getMemoryFiles = memoize(
           )),
         )
 
-      // Try reading CLAUDE.local.md (Local) - only if localSettings is enabled
+      // Try reading AGENTS.local.md (Local) - only if localSettings is enabled
       if (isSettingSourceEnabled('localSettings')) {
-        const localPath = join(dir, 'Efrex.local.md')
+        const localPath = join(dir, 'AGENTS.local.md')
         result.push(
           ...(await processMemoryFile(
             localPath,

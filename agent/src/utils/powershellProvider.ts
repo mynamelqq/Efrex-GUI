@@ -62,7 +62,9 @@ export function createPowerShellProvider(shellPath: string): ShellProvider {
       // `exit`. Without Out-Default, object output from commands such as
       // `Get-ChildItem | Select-Object` can be discarded before it is written.
       // Dot-sourcing keeps stateful commands such as Set-Location in scope.
-      const psCommand = `. {\n${command}\n} | Out-Default${cwdTracking}`//跨 session 维护 CWD
+      // Disable ANSI color rendering on PowerShell 7.2+ while staying safe on PS 5.1.
+      const plainTextPreamble = `if ($PSStyle) { $PSStyle.OutputRendering = 'PlainText' }\n`
+      const psCommand = `${plainTextPreamble}. {\n${command}\n} | Out-Default${cwdTracking}`//跨 session 维护 CWD
 
       // Sandbox wraps the returned commandString as `<binShell> -c '<cmd>'` —
       // hardcoded `-c`, no way to inject -NoProfile -NonInteractive. So for
