@@ -5,6 +5,7 @@ import { createInterface } from 'node:readline'
 import { join, resolve } from 'node:path'
 import { getEfrexConfigHomeDir } from './envUtils.js'
 import { cleanImageAttachmentMetaText } from './imagePastePortable.js'
+import { parseCommandUserText } from './commandTextPortable.js'
 import { validateUuid } from './sessionStoragePortable.js'
 import { projectDesktopMessages } from './desktopMessages.js'
 import type { TurnDurationEntry } from '../types/logs.js'
@@ -40,7 +41,7 @@ const scanDesktopSessionHeader = async (filePath: string) => {
         : Array.isArray(content)
           ? content.filter(block => block.type === 'text').map(block => block.text || '').join('')
           : ''
-      const cleaned = cleanImageAttachmentMetaText(rawText)
+      const cleaned = parseCommandUserText(cleanImageAttachmentMetaText(rawText)).text
       const hasImage = Array.isArray(content) && content.some(block => block.type === 'image')
       title = customTitle || cleaned.split('\n')[0].trim().slice(0, 80) || (hasImage ? '图片分析' : '')
     }

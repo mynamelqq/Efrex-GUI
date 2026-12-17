@@ -53,39 +53,19 @@
     >
       <div class="accordion-inner">
         <div class="sidebar-sessions">
-          <button
+          <SidebarSessionItem
             v-for="session in visibleSessions"
-            :key="session.id"
-            type="button"
-            class="recent-link"
-            :class="{ 'is-active': activeSessionId === session.id && workspace === project.workspace }"
-            @click="$emit('resume', session)"
-            @mouseenter="$emit('hover-session', { event: $event, project, session })"
-            @mouseleave="$emit('cancel-hover')"
-            @mousedown="$emit('cancel-hover')"
-            @contextmenu.prevent.stop="$emit('open-menu', { event: $event, project, session })"
-          >
-            <span class="session-link-title">{{ sessionDisplayTitle(session) }}</span>
-            <span v-if="session.pinned" class="session-pin" role="img" aria-label="已置顶" title="已置顶">
-              <Icon name="pin" />
-            </span>
-            <span
-              v-if="['queued', 'starting', 'running', 'waiting'].includes(session.status) || session.unread"
-              class="session-indicator"
-              :class="{
-                'is-running': ['starting', 'running'].includes(session.status),
-                'is-waiting': session.status === 'waiting'
-              }"
-              role="img"
-              :aria-label="sessionStatusLabel(session)"
-              :title="sessionStatusLabel(session)"
-            >
-              <Icon v-if="['starting', 'running'].includes(session.status)" name="loader" />
-              <Icon v-else-if="session.status === 'queued'" name="clock" />
-              <Icon v-else-if="session.status === 'waiting'" name="info" />
-              <span v-else class="session-unread-dot"></span>
-            </span>
-          </button>
+            :key="session.sessionKey || session.id"
+            :session="session"
+            :project="project"
+            :active-session-id="activeSessionId"
+            :active-title="activeTitle"
+            :workspace="workspace"
+            @resume="$emit('resume', $event)"
+            @hover-session="$emit('hover-session', $event)"
+            @cancel-hover="$emit('cancel-hover')"
+            @open-menu="$emit('open-menu', $event)"
+          />
           <button
             v-if="listedSessions.length > 5 && !searchQuery"
             type="button"
@@ -110,6 +90,7 @@
 <script setup>
 import { computed } from 'vue'
 import Icon from './Icon.vue'
+import SidebarSessionItem from './SidebarSessionItem.vue'
 import { isUnstartedSession } from '../session-state.js'
 import { workspaceKey } from '../utils/workspace.js'
 
@@ -137,19 +118,6 @@ defineEmits([
   'hover-session',
   'cancel-hover'
 ])
-
-const sessionStatusLabel = session => ({
-  starting: '正在启动',
-  running: '运行中',
-  queued: '排队中',
-  waiting: '待处理'
-}[session.status] || '未读')
-
-const sessionDisplayTitle = session => (
-  props.activeSessionId === session.id && props.workspace === props.project.workspace
-    ? props.activeTitle || session.title
-    : session.title
-)
 
 const listedSessions = computed(() => props.project.sessions.filter(session => !isUnstartedSession(session)))
 

@@ -4,7 +4,62 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { SessionProcessManager } from '../../desktop/session-manager.js'
-import { listDesktopSkills, loadDesktopSession } from '../../dist/agent-host.mjs'
+import { listDesktopSkills, loadDesktopHistory, loadDesktopSession } from '../../dist/agent-host.mjs'
+
+test('resuming CLI skill transcripts parses command tags for both title and messages', async () => {
+  const configDir = mkdtempSync(path.join(tmpdir(), 'efrex-skill-resume-'))
+  const workspace = path.join(configDir, 'proj')
+  const projectLogDir = path.join(configDir, 'projects', 'test-proj')
+  mkdirSync(workspace, { recursive: true })
+  mkdirSync(projectLogDir, { recursive: true })
+
+  const sessionId = randomUUID()
+  const transcriptPath = path.join(projectLogDir, `${sessionId}.jsonl`)
+  const lines = [
+    JSON.stringify({
+      type: 'user',
+      uuid: randomUUID(),
+      sessionId,
+      cwd: workspace,
+      timestamp: new Date().toISOString(),
+      message: {
+        role: 'user',
+        content: '<command-message>bazi-skill</command-message>\n<command-name>/bazi-skill</command-name>'
+      }
+    }),
+    JSON.stringify({
+      type: 'user',
+      uuid: randomUUID(),
+      sessionId,
+      cwd: workspace,
+      timestamp: new Date().toISOString(),
+      message: {
+        role: 'user',
+        content: '<command-message>frontend-design</command-message>\n<command-name>/frontend-design</command-name>\n<command-args>分析下这个skill</command-args>'
+      }
+    }),
+  ]
+  writeFileSync(transcriptPath, lines.join('\n') + '\n')
+
+  const previous = process.env.Efrex_CONFIG_DIR
+  process.env.Efrex_CONFIG_DIR = configDir
+  try {
+    const history = await loadDesktopHistory()
+    const item = history.find((s: any) => s.id === sessionId)
+    expect(item?.title).toBe('/bazi-skill')
+
+    const loaded = await loadDesktopSession(workspace, sessionId)
+    expect(loaded.title).toBe('/bazi-skill')
+    expect(loaded.messages[0]?.content).toBe('/bazi-skill')
+    expect(loaded.messages[0]?.skills).toEqual(['bazi-skill'])
+    expect(loaded.messages[1]?.content).toBe('/frontend-design 分析下这个skill')
+    expect(loaded.messages[1]?.skills).toEqual(['frontend-design'])
+  } finally {
+    if (previous === undefined) delete process.env.Efrex_CONFIG_DIR
+    else process.env.Efrex_CONFIG_DIR = previous
+    rmSync(configDir, { recursive: true, force: true })
+  }
+})
 
 test('desktop skills: host listing, passive AI injection, and multi-token active invocation', async () => {
   const configDir = mkdtempSync(path.join(tmpdir(), 'efrex-skill-test-'))

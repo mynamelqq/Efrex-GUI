@@ -740,6 +740,26 @@ svg {
   margin-bottom: 10px;
 }
 
+/* 最近分组：位于项目列表下方，展示跨项目最近更新的会话 */
+.sidebar-recent-group {
+  margin-top: 10px;
+}
+
+.sidebar-recent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 2px 0;
+}
+
+.sidebar-recent-list .recent-link {
+  padding: 0 10px;
+}
+
+.sidebar-recent-list .sidebar-show-more {
+  padding: 0 10px;
+}
+
 .sidebar-group-toggle {
   display: inline-flex;
   align-items: center;
@@ -2244,8 +2264,31 @@ svg {
   flex-direction: column;
   align-items: flex-end;
   gap: 8px;
-  align-self: flex-end;
-  max-width: min(82%, 640px);
+  align-self: stretch;
+}
+
+/* 用户对话前的时间分隔提示（首条对话或间隔达半小时展示） */
+.message-time-divider {
+  align-self: center;
+  margin: 4px 0 6px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: center;
+  user-select: none;
+}
+
+.chat-message:first-child .message-time-divider {
+  margin-top: 0;
+}
+
+.message-time-date {
+  color: #767c86;
+  font-weight: 500;
+}
+
+.message-time-clock {
+  color: #9096a0;
+  font-weight: 400;
 }
 
 /* 用户消息中的已发送图片缩略图列表 */
@@ -2257,6 +2300,7 @@ svg {
 
 .chat-message.user .message-images {
   justify-content: flex-end;
+  max-width: min(82%, 640px);
 }
 
 .message-image {
@@ -2290,6 +2334,7 @@ svg {
 
 .chat-message.user .chat-text {
   display: block;
+  max-width: min(82%, 640px);
   padding: 10px 16px;
   border-radius: 18px;
   background: #f2f4f7;
@@ -3276,13 +3321,37 @@ svg {
   user-select: text;
 }
 
+/* 消息底部操作栏与悬停渐显时间 */
 .message-actions {
   display: flex;
   align-items: center;
   gap: 2px;
+  width: fit-content;
   margin-top: 8px;
   color: var(--soft);
   font-size: 12px;
+}
+
+.chat-message.user .message-actions {
+  flex-direction: row-reverse;
+  margin-top: -4px;
+}
+
+.message-time {
+  margin: 0 6px;
+  color: var(--soft);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(1px);
+  transition: opacity var(--duration-fast) var(--ease), transform var(--duration-fast) var(--ease);
+}
+
+.message-actions:hover .message-time,
+.message-actions:focus-within .message-time {
+  opacity: 1;
+  transform: translateY(0);
 }
 
 /* 分支起点分割提示 */
@@ -3985,7 +4054,8 @@ svg {
     display: none;
   }
 
-  .chat-message.user {
+  .chat-message.user .chat-text,
+  .chat-message.user .message-images {
     max-width: 92%;
   }
 }

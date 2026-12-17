@@ -1,5 +1,6 @@
 <template>
   <div class="tree-bar">
+    <Icon name="project-folder-open" />
     <span>工作区</span>
     <button type="button" class="chat-header-btn" title="刷新" aria-label="刷新" @click="$emit('refresh')">
       <Icon name="refresh" />
@@ -36,10 +37,7 @@
     >
       <Icon v-if="item.directory" class="arrow" name="chevron-right" />
       <WorkspaceFileIcon :path="item.path" :directory="item.directory" :expanded="item.expanded" />
-      <span class="item-name">
-        <span class="item-prefix">{{ item.prefix }}</span>
-        <span v-if="item.suffix" class="item-suffix">{{ item.suffix }}</span>
-      </span>
+      <span class="item-name">{{ item.name }}</span>
     </button>
   </div>
 </template>
@@ -65,24 +63,12 @@ let restoring = false
 
 const fullPath = path => [props.workspace, path].filter(Boolean).join('/').replaceAll('/', props.workspace.includes('\\') ? '\\' : '/')
 
-// 省略长文件名的中间部分，保留末尾的短词和扩展名。
-function splitName({ name, directory, blocked }) {
-  const dot = name.lastIndexOf('.')
-  if (directory || blocked || dot <= 0) return { prefix: name }
-  const stem = name.slice(0, dot)
-  const tail = stem.length > 6 && name.length - dot <= 5
-    ? stem.match(/[A-Z][a-z]{1,3}$|[a-zA-Z0-9]{1,3}$|\p{Script=Han}{1,2}$/u)?.[0]
-    : ''
-  const split = dot - (tail?.length || 0)
-  return { prefix: name.slice(0, split), suffix: name.slice(split) }
-}
-
 const rows = computed(() => {
   const name = props.workspace.split(/[\\/]/).filter(Boolean).pop() || props.workspace
   const result = []
   const append = (item, depth) => {
     const expanded = item.directory ? props.state.expandedPaths.has(item.path) : undefined
-    result.push({ ...item, ...splitName(item), depth, expanded })
+    result.push({ ...item, depth, expanded })
     if (!expanded) return
     for (const child of children.get(item.path) || []) append(child, depth + 1)
   }
@@ -191,13 +177,14 @@ function navigate(event, index) {
 
 .tree-bar span {
   flex: 1;
+  margin-left: 7px;
   font-weight: 500;
 }
 
 .file-tree {
   flex: 1;
   padding: 0 7px 12px;
-  overflow-x: hidden;
+  overflow-x: auto;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -206,12 +193,12 @@ function navigate(event, index) {
 
 .tree-item {
   --step: 16px;
-  /* 缩进保留整级，窄面板和深目录也要留出文件名空间。 */
-  --indent: clamp(0px, var(--depth) * var(--step), round(down, 100% - 118px, var(--step)));
+  --indent: calc(var(--depth) * var(--step));
   display: grid;
-  grid-template-columns: var(--indent) 16px 25px minmax(0, 1fr);
+  grid-template-columns: var(--indent) 16px 25px max-content;
   align-items: center;
-  width: 100%;
+  width: max-content;
+  min-width: 100%;
   height: 28px;
   padding: 0 8px 0 3px;
   border-radius: 7px;
@@ -270,19 +257,6 @@ function navigate(event, index) {
 }
 
 .item-name {
-  display: flex;
-  min-width: 0;
   white-space: nowrap;
-}
-
-.item-prefix,
-.item-suffix {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.item-suffix {
-  flex: none;
-  max-width: calc(100% - 18px);
 }
 </style>

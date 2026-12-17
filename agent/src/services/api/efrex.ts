@@ -101,6 +101,8 @@ export async function* queryModelWithStreaming({
   StreamEvent | AssistantMessage | SystemAPIErrorMessage | ApiRetryStatusEvent,
   void
 > {
+  // 固定请求顺序，不改变运行时工具池。
+  tools = [...tools].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
   logForDebugging('provider: received tools before filtering', {
     level: 'debug',
     toolCount: tools.length,

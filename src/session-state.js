@@ -34,7 +34,8 @@ export function reduceSessionEvent(session, envelope) {
       return true
     }
     const submittedAt = Date.parse(payload.date)
-    session.messages.push({ role: 'user', content: payload.text, attachments: payload.attachments || [], images: payload.displayImages || [] }, createAssistant(Number.isFinite(submittedAt) ? submittedAt : Date.now()))
+    const createdAt = Number.isFinite(submittedAt) ? submittedAt : Date.now()
+    session.messages.push({ role: 'user', content: payload.text, attachments: payload.attachments || [], skills: payload.skills || [], images: payload.displayImages || [], createdAt }, createAssistant(createdAt))
     session.loaded = true
     session.title = session.title || payload.text.split('\n')[0].slice(0, 80) || '图片分析'
   }

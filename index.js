@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, shell, Tray, Menu, nativeImage, Notification } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, protocol, shell, Tray, Menu, nativeImage, Notification } from 'electron'
 import fs from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
@@ -168,7 +168,10 @@ ipcMain.handle('workspace:trust', (event, workspace) => {
   persistWorkspace(resolved)
   return resolved
 })
-registerWorkspaceFilesIpc(ipcMain, authorizeWorkspace)
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'efrex-media', privileges: { standard: true, secure: true, stream: true } }
+])
+const workspaceMedia = registerWorkspaceFilesIpc(ipcMain, authorizeWorkspace, shell)
 
 const createWindow = () => {
   const win = new BrowserWindow({
@@ -197,6 +200,7 @@ const createWindow = () => {
   contents.once('destroyed', () => {
     selectedPaths.delete(contentsId)
     selectedWorkspaces.delete(contentsId)
+    workspaceMedia.clear(contentsId)
     historySessions.delete(contentsId)
     draftFlushWaiters.get(contentsId)?.()
   })
@@ -213,6 +217,7 @@ if (!app.requestSingleInstanceLock()) app.quit()//获取应用单例锁 失败�
 else {
   app.on('second-instance', () => { if (app.isReady()) showWindow() })
   app.whenReady().then(() => {
+    protocol.handle('efrex-media', workspaceMedia.handle)
     if (process.platform === 'win32') app.setAppUserModelId('com.efrex.code')
     loadRememberedWorkspaces()
     repository = new SessionRepository(path.join(app.getPath('userData'), 'session-state'))

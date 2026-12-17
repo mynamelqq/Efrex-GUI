@@ -3,6 +3,7 @@ const badge = (tone, label) => ({ tone, label })
 const outline = (tone, path) => ({ tone, path })
 
 export const fileSymbols = {
+  presentation: badge('orange', 'P'),
   python: outline('blue', 'M10 6H5Q2 6 2 9v2q0 3 3 3h1v-2a2 2 0 0 1 2-2h4a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8Q6 2 6 4v2m2.5-2h.1M14 6h1q3 0 3 3v2q0 3-3 3h-5m4 0v2q0 2-2 2H8q-2 0-2-2v-2m5.4 2h.1'),
   java: outline('orange', 'M3 9h11v3a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5Zm11 1h1.5a2.5 2.5 0 0 1 0 5H13M7 6c-2-2 2-2.5 1-4m3 4c-1.5-1.5 1.5-2 1-3.5'),
   ruby: outline('red', 'm2 8 4-5h8l4 5-8 9Zm0 0h16M6 8l4-5 4 5-4 9Z'),

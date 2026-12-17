@@ -12,6 +12,7 @@
     />
     <div v-show="!settingsOpen" class="workspace-frame">
       <Sidebar
+        ref="sidebarRef"
         :pinned-sessions="pinnedSessions"
         :sessions="sessions"
         :history-sessions="historySessions"
@@ -45,9 +46,12 @@
                   v-if="showChat"
                   type="button"
                   class="chat-header-btn"
-                  data-tooltip="新任务"
-                  aria-label="新任务"
-                  @click="newChat"
+                  :data-tooltip="sidebarRef?.headerMenuOpen ? null : '更多选项'"
+                  aria-label="更多选项"
+                  aria-haspopup="menu"
+                  :aria-expanded="!!sidebarRef?.headerMenuOpen"
+                  :disabled="!currentWorkspace"
+                  @click="sidebarRef.toggleHeaderMenu($event)"
                 >
                   <Icon name="more" />
                 </button>
@@ -309,6 +313,7 @@ import { useSessionPins } from './composables/useSessionPins.js'
 import { uniqueWorkspaces, workspaceKey } from './utils/workspace.js'
 
 const sidebarOpen = ref(true)
+const sidebarRef = ref(null)
 const chatWorkspaceRef = ref(null)
 const infoModal = ref(null)
 const navHistory = ref([{ type: 'home' }])

@@ -10,6 +10,7 @@ const props = defineProps({
 })
 
 const icons = {
+  present: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="m10 8 5 2.5-5 2.5zM12 17v4m-4 0h8"/>',
   trash: '<path d="M3.5 6.5h17M9 6.5V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1.5M6 6.5l.8 12.6a2 2 0 0 0 2 1.9h6.4a2 2 0 0 0 2-1.9L18 6.5M10 10.5v6M14 10.5v6"/>',
   personalize: '<path d="M4 7h5m4 0h7M4 17h9m4 0h3"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/>',
   context: '<circle cx="12" cy="12" r="9"/><path d="M12 3v9h9"/>',

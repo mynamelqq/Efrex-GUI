@@ -9,7 +9,9 @@ contextBridge.exposeInMainWorld('windowControls', {
 
 contextBridge.exposeInMainWorld('workspaceFiles', {
   listDirectory: payload => ipcRenderer.invoke('workspace-files:list', payload),
-  readText: payload => ipcRenderer.invoke('workspace-files:read', payload)
+  readText: payload => ipcRenderer.invoke('workspace-files:read', payload),
+  preview: payload => ipcRenderer.invoke('workspace-files:preview', payload),
+  reveal: payload => ipcRenderer.invoke('workspace-files:reveal', payload)
 })
 
 contextBridge.exposeInMainWorld('sidebarTerminal', {

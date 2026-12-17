@@ -14,7 +14,7 @@
         aria-label="显示目录"
         @click="state.treeOpen = true"
       >
-        <Icon name="folder" />
+        <Icon name="panel-right" />
       </button>
     </WorkspaceFilePreview>
     <div v-if="narrow && state.treeOpen && treeWidth > 0" class="tree-backdrop" @click="state.treeOpen = false"></div>
@@ -63,6 +63,7 @@ const props = defineProps({
   active: Boolean
 })
 const host = ref(null)
+const emit = defineEmits(['open-file'])
 const narrow = ref(false)
 const revision = ref(0)
 let observer
@@ -81,8 +82,7 @@ onMounted(() => {
 onBeforeUnmount(() => observer.disconnect())
 
 const select = path => {
-  props.state.selectedPath = path
-  if (narrow.value) props.state.treeOpen = false
+  emit('open-file', path, narrow.value)
 }
 const setWidth = value => {
   props.state.treeWidth = Math.min(360, Math.max(180, value))

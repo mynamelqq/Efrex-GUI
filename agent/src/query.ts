@@ -33,6 +33,7 @@ import type {
 } from 'src/package/message.js'
 import {randomUUID}from "crypto"
 import { asSystemPrompt, SystemPrompt } from './prompt.js'
+import { getMcpUpdate, isMcpInstructionsDeltaEnabled } from './utils/mcpInstructionsDelta.js'
 import { logForDebugging } from './utils/debug.js'
 import { createAttachmentMessage } from './utils/messages.js'
 import { CanUseToolFn } from './hooks/useCanUseTool.js'
@@ -46,6 +47,7 @@ const reactiveCompact = (require('./services/compact/reactiveCompact.js') as typ
 export type QueryParams = {
   messages: Message[]
   systemPrompt: SystemPrompt
+  useMcpDelta?: boolean
   userContext: { [k: string]: string }
   systemContext: { [k: string]: string }
   toolUseContext: ToolUseContext
@@ -296,7 +298,9 @@ async function* queryLoop(
     const model =
       toolUseContext.options.mainLoopModel || fallbackModel 
 
-    const fullSystemPrompt = asSystemPrompt(appendSystemContext(params.systemPrompt, params.systemContext),)
+    const { gitStatus, ...otherContext } = systemContext
+    const fullSystemPrompt = asSystemPrompt(appendSystemContext(systemPrompt, otherContext))
+    const requestContext = gitStatus ? { ...userContext, gitStatus } : userContext
 
     const useStreamingToolExecution = config.gates.streamingToolExecution
     const streamingToolExecutor = useStreamingToolExecution
@@ -343,8 +347,16 @@ async function* queryLoop(
     try {
       const appState = toolUseContext.getAppState()
 
+      if (params.useMcpDelta ?? isMcpInstructionsDeltaEnabled()) {
+        const update = getMcpUpdate(messagesForQuery, toolUseContext.options.mcpClients ?? [])
+        if (update) {
+          const meta = { ...createUserMessage({ content: update.content, isMeta: true }), mcpDelta: update.mcpDelta }
+          messagesForQuery = [...messagesForQuery, meta]
+          yield meta
+        }
+      }
       for await (const message of queryModelWithStreamingImpl({
-        messages:prependUserContext(messagesForQuery, userContext),//userContext不作为上下文 而是每次请求前附加
+        messages: prependUserContext(messagesForQuery, requestContext),
         systemPrompt: fullSystemPrompt,
         thinkingConfig: toolUseContext.options.thinkingConfig,
         tools: toolUseContext.options.tools,

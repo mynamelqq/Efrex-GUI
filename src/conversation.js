@@ -207,7 +207,15 @@ export const restoreConversation = (flat, now = Date.now()) => {
     if ((item.role === 'user' || item.role === 'assistant') && item.content && !cleanMessageText(item.content) && !item.reasoning) continue
     if (item.role === 'user') {
       finishTurn()
-      result.push({ role: 'user', content: item.content || '', attachments: item.attachments || [], images: item.images || [] })
+      const createdAt = item.createdAt ?? item.turnTiming?.startedAt ?? null
+      result.push({
+        role: 'user',
+        content: item.content || '',
+        attachments: item.attachments || [],
+        skills: item.skills || [],
+        images: item.images || [],
+        ...(createdAt != null ? { createdAt } : {})
+      })
       timing = item.turnTiming
       // 取消或失败可能发生在模型返回第一条消息之前。
       if (timing) {
@@ -225,6 +233,7 @@ export const restoreConversation = (flat, now = Date.now()) => {
     if (item.role === 'compact') assistant.compaction = 'done'
     if (item.role === 'tool') {
       if (item.sourceUuid) assistant.sourceUuid = item.sourceUuid
+      if (item.createdAt != null) assistant.createdAt = item.createdAt
       const tool = addTool(assistant, { id: item.id, name: item.name, input: item.input })
       const status = item.status || (item.result == null ? 'cancelled' : 'done')
       assignToolResult(tool, item.result ?? null, status, item.toolUseResult)
@@ -232,6 +241,7 @@ export const restoreConversation = (flat, now = Date.now()) => {
     }
     if (item.role === 'assistant') {
       if (item.sourceUuid) assistant.sourceUuid = item.sourceUuid
+      if (item.createdAt != null) assistant.createdAt = item.createdAt
       if (assistant.currentStep.tools.length && (item.content || item.reasoning)) startStep(assistant, now)
       if (item.reasoning) appendReasoning(assistant, item.reasoning, now)
       if (item.content) appendText(assistant, item.content)

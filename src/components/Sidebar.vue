@@ -150,6 +150,56 @@
             </div>
           </div>
         </div>
+
+        <div v-if="recentSessions.length" class="sidebar-recent-group">
+          <div class="sidebar-section-heading">
+            <button
+              type="button"
+              class="sidebar-group-toggle"
+              :aria-expanded="!recentCollapsed"
+              @click="recentCollapsed = !recentCollapsed"
+            >
+              <span class="sidebar-label">最近</span>
+              <Icon
+                name="chevron-down"
+                class="sidebar-group-chevron"
+                :class="{ 'is-collapsed': recentCollapsed }"
+              />
+            </button>
+          </div>
+          <div
+            class="accordion-panel"
+            :class="{ 'is-open': !recentCollapsed }"
+            :aria-hidden="recentCollapsed"
+          >
+            <div class="accordion-inner">
+              <div class="sidebar-recent-list">
+                <SidebarSessionItem
+                  v-for="item in visibleRecentSessions"
+                  :key="item.session.sessionKey || `${item.project.workspace}:${item.session.id}`"
+                  :session="item.session"
+                  :project="item.project"
+                  :active-session-id="activeSessionId"
+                  :active-title="activeTitle"
+                  :workspace="workspace"
+                  @resume="$emit('resume', $event)"
+                  @hover-session="scheduleSessionHoverCard($event.event, $event.project, $event.session)"
+                  @cancel-hover="cancelHoverCard"
+                  @open-menu="openProjectMenu"
+                />
+                <button
+                  v-if="recentSessions.length > RECENT_DEFAULT_LIMIT && !searchQuery"
+                  type="button"
+                  class="sidebar-show-more"
+                  :aria-expanded="recentExpanded"
+                  @click="recentExpanded = !recentExpanded"
+                >
+                  {{ recentExpanded ? '收起' : '展开显示' }}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
 
       <button
@@ -177,6 +227,7 @@
     <ProjectContextMenu
       :project="contextMenu?.project || null"
       :session="contextMenu?.session"
+      :anchor="contextMenu?.anchor"
       :x="contextMenu?.x || 0"
       :y="contextMenu?.y || 0"
       :collapsed="contextMenu ? collapsed.has(contextMenu.project.workspace) : false"
@@ -194,13 +245,15 @@ import ProjectHoverCard from './ProjectHoverCard.vue'
 import ProjectContextMenu from './ProjectContextMenu.vue'
 import SidebarHeader from './SidebarHeader.vue'
 import SidebarProjectItem from './SidebarProjectItem.vue'
-import { buildSessionProjects, syncProjectOrder } from '../session-order.js'
+import SidebarSessionItem from './SidebarSessionItem.vue'
+import { buildRecentSessions, buildSessionProjects, syncProjectOrder } from '../session-order.js'
 import { isUnstartedSession } from '../session-state.js'
 import { workspaceKey } from '../utils/workspace.js'
 
 const PINNED_STORAGE_KEY = 'efrex:pinned-workspaces'
 const PROJECT_ORDER_STORAGE_KEY = 'efrex:project-order'
 const HOVER_DELAY_MS = 450
+const RECENT_DEFAULT_LIMIT = 5
 
 const props = defineProps({
   pinnedSessions: { type: Array, default: () => [] },
@@ -241,6 +294,8 @@ const pinned = ref(readPinnedWorkspaces())
 const projectOrder = ref(readStoredWorkspaces(PROJECT_ORDER_STORAGE_KEY))
 const pinnedCollapsed = ref(false)
 const projectsCollapsed = ref(false)
+const recentCollapsed = ref(false)
+const recentExpanded = ref(false)
 const headerRef = ref(null)
 const filterMode = ref('all')
 const searchOpen = ref(false)
@@ -259,7 +314,7 @@ const contextMenu = ref(null)
 let hoverTimer = null
 
 const sessionDisplayTitle = (project, session) => (
-  props.activeSessionId === session.id && props.workspace === project.workspace
+  props.activeSessionId === session.id && workspaceKey(props.workspace) === workspaceKey(project.workspace)
     ? props.activeTitle || session.title
     : session.title
 )
@@ -328,15 +383,17 @@ const openProjectMenu = ({ event, project, session }) => {
   }
 }
 
-const toggleProjectMenu = (event, project) => {
+const toggleProjectMenu = (event, project, fromHeader = false) => {
   cancelHoverCard()
-  if (contextMenu.value?.project?.workspace === project.workspace) {
+  if (contextMenu.value?.anchor === event.currentTarget) {
     closeProjectMenu()
     return
   }
   const rect = event.currentTarget.getBoundingClientRect()
   contextMenu.value = {
     project,
+    anchor: event.currentTarget,
+    fromHeader,
     x: rect.left,
     y: rect.bottom + 6
   }
@@ -345,6 +402,15 @@ const toggleProjectMenu = (event, project) => {
 const closeProjectMenu = () => {
   contextMenu.value = null
 }
+
+const headerMenuOpen = computed(() => !!contextMenu.value?.fromHeader)
+const toggleHeaderMenu = event => {
+  const project = projects.value.find(item => workspaceKey(item.workspace) === workspaceKey(props.workspace))
+  if (project) toggleProjectMenu(event, project, true)
+}
+
+watch([() => props.workspace, () => props.activeSessionId], closeProjectMenu)
+defineExpose({ headerMenuOpen, toggleHeaderMenu })
 
 const handleSidebarScroll = () => {
   cancelHoverCard()
@@ -409,6 +475,7 @@ const expandAllProjects = () => {
   collapsed.value = new Set()
   pinnedCollapsed.value = false
   projectsCollapsed.value = false
+  recentCollapsed.value = false
 }
 
 const collapseAllProjects = () => {
@@ -472,6 +539,13 @@ const filteredProjects = computed(() => {
 const pinnedProjects = computed(() => filteredProjects.value.filter(project => pinned.value.has(project.workspace)))
 
 const unpinnedProjects = computed(() => filteredProjects.value.filter(project => !pinned.value.has(project.workspace)))
+
+const recentSessions = computed(() => buildRecentSessions(filteredProjects.value, isUnstartedSession))
+
+const visibleRecentSessions = computed(() => {
+  if (searchQuery.value || recentExpanded.value) return recentSessions.value
+  return recentSessions.value.slice(0, RECENT_DEFAULT_LIMIT)
+})
 
 const listedSessions = project => project.sessions.filter(session => !isUnstartedSession(session))
 </script>

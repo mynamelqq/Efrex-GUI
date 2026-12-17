@@ -78,3 +78,18 @@ export function syncProjectOrder(projects, savedOrder = [], keyOf = normalizeWor
 
   return { projects: orderedProjects, order: nextOrder }
 }
+
+export function buildRecentSessions(projects, isExcluded = () => false) {
+  const seen = new Set()
+  const items = []
+  for (const project of projects) {
+    for (const session of project.sessions || []) {
+      if (isExcluded(session)) continue
+      const key = session.sessionKey || `${normalizeWorkspaceKey(project.workspace)}:${session.id}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      items.push({ project, session })
+    }
+  }
+  return items.sort((left, right) => compareSessionDates(left.session, right.session))
+}

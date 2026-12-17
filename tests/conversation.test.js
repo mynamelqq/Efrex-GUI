@@ -68,3 +68,12 @@ test('CLI events and restored transcript use the same hierarchy', () => {
   assert.equal(restored[1].steps[0].reasoning, '分析')
   assert.equal(restored[1].content, '答案')
 })
+
+test('restoreConversation preserves user and assistant message timestamps', () => {
+  const restored = restoreConversation([
+    { role: 'user', content: '你好', createdAt: 1700000000000 },
+    { role: 'assistant', content: '你好！', createdAt: 1700000005000 }
+  ])
+  assert.equal(restored[0].createdAt, 1700000000000)
+  assert.equal(restored[1].createdAt, 1700000005000)
+})

@@ -1,6 +1,7 @@
 <template>
-  <div class="message-actions">
+  <div class="message-actions" @mouseenter="refreshNow">
     <button
+      v-if="showCopy"
       type="button"
       class="message-action-btn"
       :data-tooltip="copied ? '已复制' : '复制'"
@@ -10,6 +11,7 @@
       <Icon :name="copied ? 'check' : 'copy'" />
     </button>
     <button
+      v-if="showMore"
       ref="moreButton"
       type="button"
       class="message-action-btn"
@@ -20,7 +22,14 @@
     >
       <Icon name="more" />
     </button>
-    <Teleport to="body">
+    <time
+      v-if="timeParts"
+      class="message-time"
+      :datetime="timeParts.iso"
+    >
+      <span class="message-time-date">{{ timeParts.dateLabel }}</span><span class="message-time-clock">{{ ' ' + timeParts.timeLabel }}</span>
+    </time>
+    <Teleport v-if="showMore" to="body">
       <Transition name="message-more-menu">
         <div v-if="open" ref="menu" class="message-more-menu" role="menu" aria-label="消息操作" :style="menuPosition">
           <button type="button" class="message-more-item" role="menuitem" :disabled="!canBranch || branching" @click="selectBranch">
@@ -34,11 +43,26 @@
 </template>
 
 <script setup>
-import { nextTick, onBeforeUnmount, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import Icon from './Icon.vue'
+import { formatMessageTimeParts } from '../utils/message-time.js'
 
-defineProps({ copied: Boolean, canBranch: Boolean, branching: Boolean })
+const props = defineProps({
+  copied: Boolean,
+  canBranch: Boolean,
+  branching: Boolean,
+  showCopy: { type: Boolean, default: true },
+  showMore: { type: Boolean, default: true },
+  timestamp: { type: [Number, String, Date], default: null }
+})
 const emit = defineEmits(['copy', 'branch'])
+
+const now = ref(Date.now())
+const refreshNow = () => {
+  now.value = Date.now()
+}
+
+const timeParts = computed(() => formatMessageTimeParts(props.timestamp, now.value))
 
 const open = ref(false)
 const moreButton = ref(null)

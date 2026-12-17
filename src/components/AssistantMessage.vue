@@ -27,6 +27,7 @@
     :copied="copied"
     :can-branch="!!message.sourceUuid && idle"
     :branching="branching"
+    :timestamp="message.runEndedAt ?? message.createdAt ?? message.runStartedAt"
     @copy="$emit('copy', message)"
     @branch="$emit('branch', message)"
   />

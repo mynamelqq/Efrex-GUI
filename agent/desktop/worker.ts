@@ -7,6 +7,7 @@ import { applySafeConfigEnvironmentVariables, getSettingsWithErrors } from '../s
 import { settingsChangeDetector } from '../src/utils/settings/changeDetector.js'
 import { getDefaultAppState } from '../src/state/AppStateStore.js'
 import { getSystemPrompt } from '../src/constants/prompts.js'
+import { isMcpInstructionsDeltaEnabled } from '../src/utils/mcpInstructionsDelta.js'
 import { getUserContext, getSystemContext, getContextWindowForModel } from '../src/context.js'
 import { getAutoCompactThreshold, isAutoCompactEnabled } from '../src/services/compact/autoCompact.js'
 import { tokenCountWithEstimation } from '../src/utils/tokens.js'
@@ -482,9 +483,12 @@ async function send(text: string, attachments: string[] = [], pastedImages: Desk
     transcriptParent = await recordTranscript(initialMessages as Message[], transcriptParent ?? undefined, messages)
     output({ type: 'session_active', id: getSessionId() })
     if (controller.signal.aborted) throw new Error('Request cancelled')
-    const systemPrompt = asSystemPrompt(await getSystemPrompt(tools, state.mainLoopModel, [], state.mcp.clients))
+    const mcpClients = toolUseContext.options.mcpClients
+    const useMcpDelta = isMcpInstructionsDeltaEnabled(true)
+    const systemPrompt = asSystemPrompt(await getSystemPrompt(tools, state.mainLoopModel, [], useMcpDelta ? [] : mcpClients))
     for await (const event of query({
       messages, systemPrompt,
+      useMcpDelta,
       userContext: await getUserContext(), systemContext: await getSystemContext(),
       toolUseContext: toolUseContext as never,
       canUseTool: async (tool, input, context, assistantMessage, toolUseID, forceDecision) => {

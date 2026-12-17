@@ -22,6 +22,7 @@ const filenames = indexKinds({
 })
 
 const extensions = indexKinds({
+  presentation: 'ppt pptx ppsx odp',
   // 前端和模板
   js: 'js mjs cjs wxs',
   ts: 'ts mts cts',
@@ -85,17 +86,17 @@ const extensions = indexKinds({
   key: 'pem key crt cer csr der p12 pfx pub keystore jks',
   binary: 'exe dll so dylib lib obj o a node bin class pyc pyo pdb msi apk ipa deb rpm dmg appimage',
   wasm: 'wasm wat',
-  archive: 'zip 7z rar tar gz tgz bz2 xz zst jar war aar apks xapk whl vsix asar',
+  archive: 'zip 7z rar tar gz tgz tbz tbz2 txz tzst bz2 xz zst jar war aar apk apks xapk whl vsix asar cbz cbr',
   // 文档与资源
   markdown: 'md mdx markdown mdown mkd',
-  document: 'txt text rst adoc asciidoc tex rtf doc docx odt',
+  document: 'txt text rst adoc asciidoc tex rtf doc docx docm dotx dotm odt',
   pdf: 'pdf',
-  table: 'csv tsv xls xlsx ods parquet',
-  image: 'png jpg jpeg jfif gif webp ico avif bmp tif tiff heic heif apng psd',
+  table: 'csv tsv xls xlsx xlsm xlsb xltx xltm ods parquet',
+  image: 'png jpg jpeg jpe jfif gif webp ico avif bmp tif tiff heic heif apng psd',
   vector: 'svg svgz ai eps fig sketch',
   font: 'ttf otf woff woff2 eot ttc',
-  audio: 'mp3 wav flac ogg opus aac m4a mid midi',
-  video: 'mp4 webm mov avi mkv m4v mpeg mpg'
+  audio: 'mp3 wav flac ogg oga opus aac m4a m4b weba mid midi',
+  video: 'mp4 webm mov avi mkv m4v mpeg mpg ogv'
 })
 
 function specialKind(name) {

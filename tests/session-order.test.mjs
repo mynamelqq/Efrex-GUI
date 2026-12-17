@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { SessionProcessManager } from '../desktop/session-manager.js'
-import { buildSessionProjects, syncProjectOrder } from '../src/session-order.js'
+import { buildRecentSessions, buildSessionProjects, syncProjectOrder } from '../src/session-order.js'
+import { isUnstartedSession } from '../src/session-state.js'
 import { workspaceKey } from '../src/utils/workspace.js'
 
 test('pins stay inside their own project and unpinning restores activity order', () => {
@@ -112,4 +113,25 @@ test('locks project order across branching and submissions while keeping per-pro
   // Temporary empty history during startup does not wipe the locked order.
   const duringReload = syncProjectOrder([], afterNewProject.order, workspaceKey)
   assert.deepEqual(duringReload.order, afterNewProject.order)
+})
+
+test('builds recent sessions across all projects by newest activity while preserving live status', () => {
+  const history = [
+    { id: 'a-old', sessionKey: 'a:old', workspace: 'F:\\Alpha', date: '2026-12-01T00:00:00Z', title: 'Alpha Old', persisted: true },
+    { id: 'a-new', sessionKey: 'a:new', workspace: 'F:\\Alpha', date: '2026-12-06T00:00:00Z', title: 'Alpha New', persisted: true },
+    { id: 'b-mid', sessionKey: 'b:mid', workspace: 'F:\\Beta', date: '2026-12-05T00:00:00Z', title: 'Beta Mid', persisted: true }
+  ]
+  const live = [
+    { id: 'b-mid', sessionKey: 'b:mid', workspace: 'F:\\Beta', date: '2026-12-07T00:00:00Z', status: 'running', runId: 'run-1', persisted: true },
+    { id: 'a-draft', sessionKey: 'a:draft', workspace: 'F:\\Alpha', date: '2026-12-08T00:00:00Z', status: 'idle', runId: null, messages: [], persisted: false }
+  ]
+  // Pinning a-old in Alpha must not promote it ahead of newer sessions in the cross-project recent list.
+  const projects = buildSessionProjects(history, live, 'F:\\Alpha', ['a:old'])
+  const recent = buildRecentSessions(projects, isUnstartedSession)
+
+  assert.deepEqual(recent.map(item => item.session.sessionKey), ['b:mid', 'a:new', 'a:old'])
+  assert.equal(recent[0].project.workspace, 'F:\\Beta')
+  assert.equal(recent[0].session.status, 'running')
+  const projectBeta = projects.find(project => project.workspace === 'F:\\Beta')
+  assert.equal(recent[0].session, projectBeta.sessions[0])
 })

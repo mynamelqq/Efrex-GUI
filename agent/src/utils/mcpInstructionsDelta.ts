@@ -25,12 +25,44 @@ export type McpInstructionsDelta = {
  * Env override for local testing: CLAUDE_CODE_MCP_INSTR_DELTA=true/false
  * wins over both ant bypass and the GrowthBook gate.
  */
-export function isMcpInstructionsDeltaEnabled(): boolean {
+export function isMcpInstructionsDeltaEnabled(defaultEnabled = false): boolean {
   if (isEnvTruthy(process.env.CLAUDE_CODE_MCP_INSTR_DELTA)) return true
   if (isEnvDefinedFalsy(process.env.CLAUDE_CODE_MCP_INSTR_DELTA)) return false
   return (
-    process.env.USER_TYPE === 'ant'
+    defaultEnabled || process.env.USER_TYPE === 'ant'
   )
+}
+
+// 从压缩边界后的消息重建状态，恢复会话时无需额外维护一份缓存。
+export function getMcpUpdate(messages: Message[], clients: MCPServerConnection[]) {
+  const known = new Map<string, string>()
+  for (const message of messages) {
+    if (message.type !== 'user' || !message.isMeta) continue
+    const delta = (message as { mcpDelta?: McpInstructionsDelta }).mcpDelta
+    if (!delta) continue
+    for (const name of delta.removedNames) known.delete(name)
+    delta.addedNames.forEach((name, i) => known.set(name, delta.addedBlocks[i]!))
+  }
+  const current = new Map<string, string>()
+  for (const client of clients) {
+    if (client.type === 'connected' && client.instructions) {
+      current.set(client.name, `## ${client.name}\n${client.instructions}`)
+    }
+  }
+  const addedNames = [...current.keys()].filter(name => current.get(name) !== known.get(name)).sort()
+  const removedNames = [...known.keys()].filter(name => !current.has(name)).sort()
+  if (!addedNames.length && !removedNames.length) return
+  const addedBlocks = addedNames.map(name => current.get(name)!)
+  return {
+    mcpDelta: { addedNames, addedBlocks, removedNames },
+    content: [
+      '<system-reminder>',
+      'MCP server updates. These server-provided instructions supersede earlier entries for the same servers.',
+      removedNames.length && `No longer available: ${removedNames.join(', ')}`,
+      ...addedBlocks,
+      '</system-reminder>',
+    ].filter(Boolean).join('\n\n'),
+  }
 }
 
 

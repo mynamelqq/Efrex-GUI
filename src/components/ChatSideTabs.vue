@@ -10,11 +10,12 @@
           :aria-selected="tab.id === activeId"
           :aria-controls="`side-pane-${tab.id}`"
           :tabindex="tab.id === activeId ? 0 : -1"
-          :title="tab.cwd || tab.title"
+          :title="tab.path || tab.cwd || tab.title"
           @click="selectTab(tab.id)"
           @keydown="navigateTabs($event, index)"
         >
-          <Icon :name="tabIcon(tab)" />
+          <WorkspaceFileIcon v-if="tab.type === 'office'" :path="tab.path" />
+          <Icon v-else :name="tabIcon(tab)" />
           <span>{{ tab.title }}</span>
         </button>
         <button
@@ -63,6 +64,13 @@
       :state="state.files"
       :workspace="workspace"
       :active="open && tab.id === activeId"
+      @open-file="openFile"
+    />
+    <OfficePreview
+      v-else-if="tab.type === 'office'"
+      :workspace="tab.workspace"
+      :path="tab.path"
+      :active="open && tab.id === activeId"
     />
     <SidebarChanges
       v-else-if="tab.type === 'changes'"
@@ -95,6 +103,8 @@ import { defineAsyncComponent, nextTick, ref, toRef, watch } from 'vue'
 import Icon from './Icon.vue'
 
 const SidebarFiles = defineAsyncComponent(() => import('./SidebarFiles.vue'))
+const WorkspaceFileIcon = defineAsyncComponent(() => import('./WorkspaceFileIcon.vue'))
+const OfficePreview = defineAsyncComponent(() => import('./office/OfficePreview.vue'))
 const SidebarTerminal = defineAsyncComponent(() => import('./SidebarTerminal.vue'))
 const SidebarChanges = defineAsyncComponent(() => import('./SidebarChanges.vue'))
 const props = defineProps({
@@ -185,10 +195,23 @@ const showSingleton = type => {
   return true
 }
 
-const openFile = path => {
-  if (!showSingleton('files')) return
+const openFile = (path, hideTree = true) => {
+  if (/\.(pptx|csv)$/i.test(path)) {
+    const existing = tabs.value.find(tab => tab.type === 'office' && tab.path === path && tab.workspace === props.workspace)
+    if (existing) return selectTab(existing.id, true)
+    const empty = tabs.value.find(tab => tab.type === 'empty')
+    if (!empty && tabs.value.length >= maxTabs) {
+      window.alert('最多打开 10 个标签页，请先关闭一个标签页')
+      return
+    }
+    const tab = empty || { id: crypto.randomUUID() }
+    Object.assign(tab, { type: 'office', title: path.split('/').pop(), path, workspace: props.workspace })
+    if (!empty) tabs.value.push(tab)
+    return selectTab(tab.id, true)
+  }
+  if (!tabs.value.some(tab => tab.type === 'files' && tab.id === activeId.value) && !showSingleton('files')) return
   props.state.files.selectedPath = path
-  props.state.files.treeOpen = false
+  if (hideTree) props.state.files.treeOpen = false
 }
 
 defineExpose({ openChanges, openFile })

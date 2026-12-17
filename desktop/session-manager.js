@@ -175,7 +175,7 @@ export class SessionProcessManager {
       rawDraft: rawDraft && { text: rawDraft.text, attachments: rawDraft.attachments?.map(item => ({ ...item })) }
     }
     session.runId = result.runId
-    this.emit(session, { type: 'submitted', manualCompact: instructions !== null, text: payload.text, attachments: payload.attachments, displayImages: payload.displayImages, date: new Date(startedAt).toISOString() })
+    this.emit(session, { type: 'submitted', manualCompact: instructions !== null, text: payload.text, attachments: payload.attachments, skills: payload.skills, displayImages: payload.displayImages, date: new Date(startedAt).toISOString() })
     this.queue.push(key)
     void this.drain()
     return result

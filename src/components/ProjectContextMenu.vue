@@ -40,6 +40,7 @@ import Icon from './Icon.vue'
 const props = defineProps({
   project: { type: Object, default: null },
   session: Object,
+  anchor: HTMLElement,
   x: { type: Number, default: 0 },
   y: { type: Number, default: 0 },
   collapsed: Boolean,
@@ -98,7 +99,7 @@ const updatePosition = async () => {
 }
 
 const handlePointerDown = event => {
-  if (!menuRef.value?.contains(event.target)) {
+  if (!menuRef.value?.contains(event.target) && !props.anchor?.contains(event.target)) {
     emit('close')
   }
 }
@@ -129,12 +130,14 @@ const attachListeners = () => {
   document.addEventListener('mousedown', handlePointerDown)
   document.addEventListener('keydown', handleKeydown)
   window.addEventListener('blur', handleWindowBlur)
+  window.addEventListener('resize', handleWindowBlur)
 }
 
 const detachListeners = () => {
   document.removeEventListener('mousedown', handlePointerDown)
   document.removeEventListener('keydown', handleKeydown)
   window.removeEventListener('blur', handleWindowBlur)
+  window.removeEventListener('resize', handleWindowBlur)
 }
 
 watch(() => [props.project?.workspace, props.session?.id, props.x, props.y], ([workspace]) => {
