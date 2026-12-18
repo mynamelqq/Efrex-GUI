@@ -23,16 +23,20 @@ function readSettingsFile(file: string): Settings {
 }
 
 /** A fresh disk read keeps the host independent of the worker's settings cache. */
-export function readDesktopConnection(workspace?: string) {
+export function readDesktopSettings(workspace?: string) {
   const files = [userSettingsPath()]
   if (workspace) {
     const root = resolve(workspace)
     files.push(join(root, '.efrex', 'settings.json'), join(root, '.efrex', 'settings.local.json'))
   }
-  const settings = files.reduce<Settings>((merged, file) => {
+  return files.reduce<Settings>((merged, file) => {
     const source = readSettingsFile(file)
     return { ...merged, ...source, env: { ...merged.env, ...source.env } }
   }, {})
+}
+
+export function readDesktopConnection(workspace?: string) {
+  const settings = readDesktopSettings(workspace)
   const env = settings.env || {}
   const provider = String(env.Provider || settings.modelType || process.env.Provider || 'openai').toLowerCase()
   const normalizedProvider = provider === 'anthropic' ? 'anthropic' : 'openai'

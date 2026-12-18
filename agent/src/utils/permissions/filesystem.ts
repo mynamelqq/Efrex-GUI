@@ -147,22 +147,12 @@ export function checkReadPermissionForTool(
     return editResult
   }
 
-// 6. 允许读取工作目录中的内容
-  // const isInWorkingDir = pathInAllowedWorkingPath(
-  //   path,
-  //   toolPermissionContext,
-  //   pathsToCheck,
-  // )
-  // if (isInWorkingDir) {
-  //   return {
-  //     behavior: 'allow',
-  //     updatedInput: input,
-  //     decisionReason: {
-  //       type: 'mode',
-  //       mode: 'default',
-  //     },
-  //   }
-  // }
+  // 显式规则和路径安全检查优先，符号链接的实际目标也必须在工作区内。
+  const { mode } = toolPermissionContext
+  if ((mode === 'default' || mode === 'plan') &&
+      pathInAllowedWorkingPath(path, toolPermissionContext, pathsToCheck)) {
+    return { behavior: 'allow', updatedInput: input, decisionReason: { type: 'mode', mode } }
+  }
 
   // 7. 允许读取内部工程路径中的数据（会话内存、计划、工具结果）
   const absolutePath = expandPath(path)

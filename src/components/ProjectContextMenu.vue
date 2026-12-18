@@ -2,7 +2,7 @@
   <Teleport to="body">
     <Transition name="project-popover">
       <div
-        v-if="project"
+        v-if="project || session"
         ref="menuRef"
         class="project-context-menu"
         role="menu"
@@ -72,13 +72,13 @@ const menuItems = computed(() => props.session ? [
 ])
 
 const selectItem = item => {
-  if (!props.project) return
+  if (!props.project && !props.session) return
   emit('action', { id: item.id, project: props.project, session: props.session })
   emit('close')
 }
 
 const updatePosition = async () => {
-  if (!props.project) return
+  if (!props.project && !props.session) return
   const margin = 8
   let left = props.x
   let top = props.y
@@ -105,7 +105,7 @@ const handlePointerDown = event => {
 }
 
 const handleKeydown = event => {
-  if (!props.project) return
+  if (!props.project && !props.session) return
   if (event.key === 'Escape') {
     event.preventDefault()
     emit('close')
@@ -140,7 +140,7 @@ const detachListeners = () => {
   window.removeEventListener('resize', handleWindowBlur)
 }
 
-watch(() => [props.project?.workspace, props.session?.id, props.x, props.y], ([workspace]) => {
+watch(() => [props.session?.workspace || props.project?.workspace, props.session?.id, props.x, props.y], ([workspace]) => {
   if (workspace) {
     attachListeners()
     void updatePosition()

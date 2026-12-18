@@ -2,7 +2,8 @@ import { constants, createReadStream, realpathSync } from 'node:fs'
 import type { Stats } from 'node:fs'
 import { lstat, open, readdir, stat, unlink } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
-import { join, resolve } from 'node:path'
+import { readDesktopSettings } from './settings/desktopConnection.js'
+import { join, resolve, sep } from 'node:path'
 import { getEfrexConfigHomeDir } from './envUtils.js'
 import { cleanImageAttachmentMetaText } from './imagePastePortable.js'
 import { parseCommandUserText } from './commandTextPortable.js'
@@ -143,6 +144,29 @@ async function findDesktopTranscript(workspace: string, sessionId: string) {
     return { filePath, header, directory: join(projectsDir, project.name) }
   }
   throw new Error('找不到该项目的会话记录')
+}
+
+export function desktopPlansDirectory(workspace: string) {
+  const configured = readDesktopSettings(workspace).plansDirectory
+  const root = resolve(workspace)
+  const custom = typeof configured === 'string' && configured ? resolve(root, configured) : ''
+  return custom === root || custom.startsWith(root + sep)
+    ? custom : join(getEfrexConfigHomeDir(), 'plans')
+}
+
+export async function findDesktopPlan(workspace: string, sessionId: string) {
+  const { filePath } = await findDesktopTranscript(workspace, sessionId)
+  const stream = createReadStream(filePath, { encoding: 'utf8' })
+  try {
+    for await (const line of createInterface({ input: stream, crlfDelay: Infinity })) {
+      let entry
+      try { entry = JSON.parse(line) } catch { continue }
+      if (entry?.sessionId === sessionId && !entry.isSidechain &&
+          typeof entry.slug === 'string' && /^[a-zA-Z0-9_-]+$/.test(entry.slug)) {
+        return join(desktopPlansDirectory(workspace), entry.slug + '.md')
+      }
+    }
+  } finally { stream.destroy() }
 }
 
 export async function deleteDesktopSession(workspace: string, sessionId: string) {

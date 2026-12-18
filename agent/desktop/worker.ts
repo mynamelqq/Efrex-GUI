@@ -1,5 +1,5 @@
 import { createInterface } from 'node:readline'
-import { getSessionId, switchSession, addInvokedSkill } from '../src/bootstrap/state.js'
+import { getPlanSlugCache, getSessionId, switchSession, addInvokedSkill } from '../src/bootstrap/state.js'
 import { setup } from '../src/setup.js'
 import { enableConfigs, invalidateGlobalConfigCache } from '../src/utils/config.js'
 import { getGlobalEfrexFile } from '../src/utils/env.js'
@@ -31,6 +31,7 @@ import { getSettingsFilePathForSource, SETTING_SOURCES } from '../src/utils/sett
 import { statSync } from 'node:fs'
 import path from 'node:path'
 import { recordTranscript, recordTurnDuration, flushTranscript } from '../src/utils/sessionStorage.js'
+import { getPlan, getPlanFilePath } from '../src/utils/plans.js'
 import { loadConversationForResume } from '../src/utils/conservationRecovery.js'
 import { processResumedConversation } from '../src/utils/sessionRestore.js'
 import type { Message } from '../src/package/message.js'
@@ -108,7 +109,8 @@ let transcriptParent: Message['uuid'] | null = null
 let controller: AbortController | null = null
 let restoring = false
 const fileState = createFileStateCacheWithSizeLimit(100)
-const pendingPermissions = new Map<string, { id: string; confirm: ToolUseConfirm }>()
+const pendingPermissions = new Map<string, { id: string; confirm: ToolUseConfirm; review?: { plan: string | null; planFilePath: string } }>()
+const planReviews = new Map<string, { plan: string | null; feedback?: string; declined?: boolean }>()
 const permissionIdByToolUseId = new Map<string, string>()
 const pendingQuestions = new Map<string, (answers: Record<string, string> | null) => void>()
 
@@ -131,13 +133,18 @@ const permissionQueueOps: PermissionQueueOps = {//权限队列操作
   push(confirm) {
     // 用独立 ID 关联界面答复与具体工具调用。
     const id = randomUUID()
-    pendingPermissions.set(id, { id, confirm })//入队 权限
+    const review = confirm.tool.name === 'ExitPlanMode'
+      ? { plan: getPlan(), planFilePath: getPlanFilePath() }
+      : undefined
+    if (review) planReviews.set(confirm.toolUseID, { plan: review.plan })
+    pendingPermissions.set(id, { id, confirm, review })//入队 权限
     permissionIdByToolUseId.set(confirm.toolUseID, id)
     output({
       type: 'permission_request',
       id,
+      toolUseId: confirm.toolUseID,
       tool: confirm.tool.name,
-      input: confirm.input,
+      input: review ?? confirm.input,
       description: confirm.description
     })
   },
@@ -533,9 +540,23 @@ async function send(text: string, attachments: string[] = [], pastedImages: Desk
       } else if ((event.type === 'assistant' || event.type === 'user') && 'uuid' in event && 'message' in event) {
         messages.push(event as Message)
         if (event.type === 'assistant') lastAssistantUuid = event.uuid as string
-        transcriptParent = await recordTranscript([event as Message], transcriptParent ?? undefined, messages)
+        // 桌面审批快照只随工具结果写入历史，不拼入下一轮模型请求。
+        let record = event as Message
+        if (event.type === 'user' && Array.isArray(event.message.content) && planReviews.size) {
+          for (const block of event.message.content) {
+            if (block.type !== 'tool_result') continue
+            const review = planReviews.get(block.tool_use_id)
+            if (!review) continue
+            planReviews.delete(block.tool_use_id)
+            const desktopPlanReview = { ...review, toolUseId: block.tool_use_id }
+            record = { ...event, desktopPlanReview } as Message
+            break
+          }
+        }
+        transcriptParent = await recordTranscript([record], transcriptParent ?? undefined, messages)
         reportContext()
-        if (event.type === 'user' && event.isCompactSummary) continue
+        if (event.type !== 'user' || !event.isCompactSummary) output({ type: 'event', event: record })
+        continue
       }
       output({ type: 'event', event })
     }
@@ -545,6 +566,7 @@ async function send(text: string, attachments: string[] = [], pastedImages: Desk
       ? { type: 'cancelled' }
       : { type: 'error', message: error instanceof Error ? error.message : String(error) }
   } finally {
+    planReviews.clear()
     const endedAt = Math.max(startedAt, Date.now())
     const timing = { startedAt, endedAt, durationMs: endedAt - startedAt }
     let storageError: string | undefined
@@ -624,6 +646,10 @@ for await (const line of createInterface({ input: process.stdin })) {//读取主
       } catch (error) { ack(error instanceof Error ? error.message : String(error)) }
       continue
     }
+    if (command.type === 'plan_path') {
+      output({ type: 'ack', requestId: command.requestId, planPath: getPlanSlugCache().has(getSessionId()) ? getPlanFilePath() : undefined })
+      continue
+    }
     if (command.type === 'mcp_action') {
       try {
         if (controller || restoring) throw new Error('请等待当前任务完成')
@@ -675,8 +701,17 @@ for await (const line of createInterface({ input: process.stdin })) {//读取主
       if (entry) {
         pendingPermissions.delete(command.id)
         permissionIdByToolUseId.delete(entry.confirm.toolUseID)
-        if (command.allowed === true) void entry.confirm.onAllow(entry.confirm.input, [])
-        else entry.confirm.onReject('用户拒绝了工具调用')
+        if (command.allowed === true) {
+          const input = entry.review ? { ...entry.review, approvalMode: 'default' } : entry.confirm.input
+          void entry.confirm.onAllow(input, [])
+        } else if (entry.review) {
+          planReviews.set(entry.confirm.toolUseID, { plan: entry.review.plan, declined: true, feedback: command.feedback })
+          entry.confirm.onReject(command.feedback
+            ? 'User declined this plan. Stay in plan mode and revise it: ' + command.feedback
+            : 'User declined this plan. Stay in plan mode and ask what to revise.')
+        } else if (entry.confirm.tool.name === 'EnterPlanMode') {
+          entry.confirm.onReject('User declined plan mode. Continue without entering plan mode.')
+        } else entry.confirm.onReject('用户拒绝了工具调用')
       }
     }
     if (command.type === 'set_permission_mode' && typeof command.mode === 'string') setPermissionMode(command.mode)

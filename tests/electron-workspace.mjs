@@ -151,11 +151,44 @@ async function run() {
     await click('.window-bar-toggle')
     await until("!!visibleElement('.sidebar-profile')")
     await select('alpha', true)
-    const headerMore = '.chat-header [aria-label="更多选项"]'
-    await click(headerMore)
-    await until("!!visibleElement('.project-context-item', '新建任务')")
-    await click(headerMore)
+    const headerTitle = '.chat-header h2 button'
+    assert.equal(await evaluate("!!visibleElement('.chat-header [aria-label=\"更多选项\"]')"), false)
+    await click(headerTitle)
+    await until("!!visibleElement('.project-context-item', '重命名')")
+    assert.equal(await evaluate("!!visibleElement('.project-context-item', '新建任务')"), false)
+    await click(headerTitle)
     await until("!visibleElement('.project-context-menu')")
+    await evaluate("visibleElement('.chat-header h2 button').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2, clientX: 320, clientY: 60 }))")
+    await click('.project-context-item', '重命名')
+    await until("document.activeElement.matches('.chat-header h2 input')")
+    await evaluate(`(() => {
+      const field = document.activeElement
+      field.value = '取消修改'
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })()`)
+    await until("!!visibleElement('.chat-header h2 button', 'workspace-alpha')")
+    await click(headerTitle)
+    await click('.project-context-item', '重命名')
+    await until("document.activeElement.matches('.chat-header h2 input')")
+    await evaluate(`(() => {
+      const field = document.activeElement
+      field.value = '  workspace-alpha 已改名  '
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+      field.blur()
+    })()`)
+    await until("!!visibleElement('.chat-header h2 button', 'workspace-alpha 已改名') && !!visibleElement('.recent-link.is-active', 'workspace-alpha 已改名')")
+    await evaluate("visibleElement('.recent-link.is-active').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 110, clientY: 150 }))")
+    await click('.project-context-item', '重命名')
+    await until("document.activeElement.matches('.chat-header h2 input')")
+    await evaluate(`(() => {
+      const field = document.activeElement
+      field.value = 'workspace-alpha'
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })()`)
+    await until("visibleElement('.chat-header h2 button')?.textContent === 'workspace-alpha'")
+    assert.ok(await evaluate("window.agent.history().then(items => items.some(item => item.title === 'workspace-alpha'))"))
     assert.equal(await evaluate("!!visibleElement('.session-unread-dot')"), false)
     await until("!!visibleElement('.md-code-block pre')")
     assert.equal(await evaluate("visibleElement('.md-code-block pre').scrollWidth > visibleElement('.md-code-block pre').clientWidth"), true)
@@ -164,10 +197,6 @@ async function run() {
     await click('[data-wrap-code]')
     assert.equal(await evaluate("getComputedStyle(visibleElement('.md-table td:nth-child(2)')).textAlign"), 'right')
     await evaluate("Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: async text => { window.copiedCode = text } })")
-    await click(headerMore)
-    await click('.project-context-item', '复制路径')
-    await until("!visibleElement('.project-context-menu')")
-    assert.equal(await evaluate('window.copiedCode'), roots[0])
     await click('[data-copy-code]')
     await until("!!visibleElement('[data-copy-code]', '已复制') && window.copiedCode === visibleElement('.md-code-block code').textContent")
     await evaluate("delete navigator.clipboard.writeText")

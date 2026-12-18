@@ -15,6 +15,7 @@ import {
   trustDesktopWorkspace,
   inspectDesktopAttachmentPath,
   createDesktopBranch,
+  findDesktopPlan,
   loadDesktopHistory,
   loadDesktopSession,
   renameDesktopSession,
@@ -355,6 +356,15 @@ ipcMain.handle('agent:skills', (event, workspace) => {
     return listDesktopSkills()
   }
 })
+ipcMain.handle('agent:open-plan', async (event, payload) => {
+  const session = targetSession(event, payload)
+  const file = await manager.currentPlanPath(session.sessionKey) ||
+    (session.persisted && await findDesktopPlan(session.workspace, session.id))
+  if (!file || path.extname(file) !== '.md' || !fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return false
+  const error = await shell.openPath(file)
+  if (error) throw new Error(error)
+  return true
+})
 ipcMain.handle('agent:warmup', (event, payload) => {
   const session = targetSession(event, payload)
   return manager.warmup(session.sessionKey)
@@ -415,7 +425,8 @@ ipcMain.handle('agent:history', async event => {
 ipcMain.handle('agent:permission', (event, payload) => {
   const session = targetSession(event, payload)
   if (typeof payload.id !== 'string' || typeof payload.allowed !== 'boolean') throw new Error('无效的授权回复')
-  return manager.reply(session.sessionKey, payload.runId, 'permission', { id: payload.id, allowed: payload.allowed })
+  const feedback = typeof payload.feedback === 'string' ? payload.feedback.trim() : ''
+  return manager.reply(session.sessionKey, payload.runId, 'permission', { id: payload.id, allowed: payload.allowed, feedback })
 })
 const DESKTOP_PERMISSION_MODES = new Set(['default', 'plan', 'acceptEdits', 'bypassPermissions'])
 const bypassRequests = new WeakMap()
@@ -475,6 +486,21 @@ const authorizePastedFile = (senderId, rawPath) => {
   selectedPaths.set(senderId, selected)
   return meta
 }
+
+ipcMain.handle('dialog:save-plan', async (event, title, text) => {
+  const win = BrowserWindow.fromWebContents(event.sender)
+  if (!win || typeof title !== 'string' || typeof text !== 'string') throw new Error('无效的计划')
+  const name = title.replace(/[<>:"/\\|?*\x00-\x1f]/g, '-').trim().slice(0, 80) || '实施计划'
+  const result = await dialog.showSaveDialog(win, {
+    title: '保存计划',
+    defaultPath: path.join(app.getPath('downloads'), name + '.md'),
+    filters: [{ name: 'Markdown', extensions: ['md'] }]
+  })
+  if (result.canceled || !result.filePath) return false
+  if (path.extname(result.filePath).toLowerCase() !== '.md') throw new Error('请保存为 .md 文件')
+  await fs.promises.writeFile(result.filePath, text, 'utf8')
+  return true
+})
 
 ipcMain.handle('dialog:pick-attachment', async (event, type) => {
   const win = BrowserWindow.fromWebContents(event.sender)

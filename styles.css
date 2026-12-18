@@ -1596,18 +1596,6 @@ svg {
   cursor: default;
 }
 
-/* Plan Mode 柔和提示态 */
-.permission-pill.is-plan {
-  background: #f7f3e8;
-  color: #8a5a10;
-}
-
-.permission-pill.is-plan:hover,
-.permission-pill.is-plan.is-open {
-  background: #f1e9d4;
-  color: #71480a;
-}
-
 /* Accept edits 柔和提示态 */
 .permission-pill.is-accept {
   background: #f4f0f8;
@@ -1942,55 +1930,46 @@ svg {
   font-size: 11px;
 }
 
-.attachment-picker {
-  position: relative;
-}
-
 .attachment-menu {
   position: absolute;
-  bottom: calc(100% + 8px);
+  bottom: calc(100% + 6px);
   left: 0;
-  z-index: 30;
-  min-width: 168px;
-  padding: 6px;
-  border: 1px solid var(--line-strong);
+  z-index: 6;
+  width: 100%;
+  padding: 4px;
+  border: 1px solid rgba(0, 0, 0, 0.06);
   border-radius: 12px;
   background: var(--surface);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.08);
-}
-
-.attachment-menu-label {
-  padding: 4px 10px;
-  color: var(--soft);
-  font-size: 12px;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 5%), 0 10px 28px rgb(0 0 0 / 7%);
 }
 
 .attachment-menu button {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   width: 100%;
-  height: 32px;
-  padding: 0 10px;
+  height: 28px;
+  padding: 0 9px;
   border-radius: 7px;
   background: transparent;
   color: var(--text-secondary);
-  font-size: var(--font-size-ui);
-  text-align: left;
+  font-size: 12px;
 }
 
-.attachment-menu button:hover {
+.attachment-menu button:hover,
+.attachment-menu button:focus-visible {
   background: var(--surface-subtle);
   color: var(--text);
 }
 
-.attachment-menu-icon {
-  display: grid;
-  place-items: center;
-  width: 15px;
-  height: 15px;
-  flex: none;
+.attachment-menu svg {
+  width: 14px;
+  height: 14px;
   color: var(--muted);
+}
+
+.attachment-menu .action-check {
+  margin-left: auto;
 }
 
 .attachment-menu-enter-active,
@@ -2068,14 +2047,37 @@ svg {
 }
 
 .chat-header h2 {
-  margin: 0;
-  overflow: hidden;
+  min-width: 0;
+  margin: 0 -5px;
   color: var(--text);
   font-size: 15px;
   font-weight: 500;
   letter-spacing: -0.01em;
+}
+
+.chat-header h2 input,
+.chat-header h2 button {
+  display: block;
+  max-width: 100%;
+  padding: 4px 5px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: transparent;
+  letter-spacing: inherit;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.chat-header h2 input {
+  width: 360px;
+  border: 0;
+  color: inherit;
+  background: var(--surface-subtle);
+}
+
+.chat-header h2 button:hover:not(:disabled),
+.chat-header h2 button[aria-expanded='true'] {
+  background: var(--surface-subtle);
 }
 
 .chat-header-actions {

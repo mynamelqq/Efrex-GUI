@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('sidebarTerminal', {
 })
 
 contextBridge.exposeInMainWorld('fileDialog', {
+  savePlan: (title, text) => ipcRenderer.invoke('dialog:save-plan', title, text),
   pickFiles: () => ipcRenderer.invoke('dialog:pick-attachment', 'file'),
   pickFolder: () => ipcRenderer.invoke('dialog:pick-attachment', 'folder'),
   getPathForFile: file => {
@@ -50,6 +51,7 @@ contextBridge.exposeInMainWorld('agent', {
   branch: payload => ipcRenderer.invoke('agent:branch', payload),
   projectContext: workspace => ipcRenderer.invoke('agent:project-context', workspace),
   listSkills: workspace => ipcRenderer.invoke('agent:skills', workspace),
+  openPlan: payload => ipcRenderer.invoke('agent:open-plan', payload),
   warmup: payload => ipcRenderer.invoke('agent:warmup', payload),
   manageMcp: payload => ipcRenderer.invoke('agent:mcp-action', payload),
   snapshot: () => ipcRenderer.invoke('agent:snapshot'),

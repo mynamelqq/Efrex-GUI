@@ -29,6 +29,17 @@ markdown.inline.ruler.before('link', 'escaped_link', (state, silent) => {
 markdown.renderer.rules.table_open = () => '<div class="md-table"><table>\n'
 markdown.renderer.rules.table_close = () => '</table></div>\n'
 
+// 从标题的行内节点取纯文本，忽略代码块里的井号和链接地址。
+export function markdownTitle(source) {
+  const tokens = markdown.parse(source, {})
+  const heading = tokens.findIndex(token => token.type === 'heading_open' && token.level === 0)
+  if (heading < 0) return ''
+  return (tokens[heading + 1]?.children || [])
+    .filter(token => token.type === 'text' || token.type === 'code_inline')
+    .map(token => token.content)
+    .join('').trim()
+}
+
 const languageLabels = {
   js: 'JavaScript', javascript: 'JavaScript', ts: 'TypeScript', typescript: 'TypeScript',
   py: 'Python', python: 'Python', cpp: 'C++', csharp: 'C#', vue: 'Vue', html: 'HTML',

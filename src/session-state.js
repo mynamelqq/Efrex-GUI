@@ -1,4 +1,4 @@
-import { applyAgentEvent, createAssistant, finishAssistant, restoreConversation } from './conversation.js'
+import { addTool, applyAgentEvent, createAssistant, finishAssistant, restoreConversation } from './conversation.js'
 import { latestSessionDate } from './session-order.js'
 
 export const activeStatuses = new Set(['queued', 'starting', 'running', 'waiting'])
@@ -89,7 +89,16 @@ export function reduceSessionEvent(session, envelope) {
     applyAgentEvent(session.messages.at(-1), payload)
   }
   if (payload.type === 'tasks') session.tasks = payload.tasks || []
-  if (payload.type === 'permission_request' && !session.permissionQueue.some(item => item.id === payload.id)) session.permissionQueue.push(payload)
+  if (payload.type === 'permission_request' && !session.permissionQueue.some(item => item.id === payload.id)) {
+    session.permissionQueue.push(payload)
+    if (payload.tool === 'ExitPlanMode') {
+      const assistant = session.messages.at(-1)
+      if (assistant?.role === 'assistant') {
+        const tool = addTool(assistant, { id: payload.toolUseId, name: payload.tool })
+        tool.planReview = { requestId: payload.id, plan: payload.input?.plan }
+      }
+    }
+  }
   if (payload.type === 'permission_resolved') session.permissionQueue = session.permissionQueue.filter(item => item.id !== payload.id)
   if (payload.type === 'question_request') {
     if (!session.questionQueue.some(item => item.id === payload.id)) session.questionQueue.push(payload)

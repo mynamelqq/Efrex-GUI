@@ -36,6 +36,12 @@ export class SessionProcessManager {
     this.draining = false
   }
 
+  async currentPlanPath(key) {
+    const worker = this.workers.get(key)
+    if (!worker?.initialized || worker.retiring) return
+    return (await worker.transport.command('plan_path')).planPath
+  }
+
   create(workspace, id = randomUUID(), persisted = false) {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error('无效的会话 ID')
     const key = sessionKey(workspace, id)

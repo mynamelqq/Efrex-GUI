@@ -44,12 +44,12 @@
 </template>
 
 <script setup>
-import { computed, defineAsyncComponent, ref } from 'vue'
+import { computed, ref } from 'vue'
 import Icon from './Icon.vue'
 import FileChangeStats from './FileChangeStats.vue'
+import WorkspaceFileIcon from './WorkspaceFileIcon.vue'
 import { formatRelativeFilePath, summarizeMessageFileChanges } from '../utils/fileDiffAggregate.js'
 
-const WorkspaceFileIcon = defineAsyncComponent(() => import('./WorkspaceFileIcon.vue'))
 const props = defineProps({
   message: { type: Object, required: true },
   workspace: String

@@ -1,120 +1,117 @@
 # Efrex Code
 
-基于 Electron 的桌面端 AI 代码助手（Agent GUI），由终端 react-ink 项目 `ChatUI-CLI` 迁移而来。
-界面采用 Vue 3 + Vite，Agent 运行时独立在 `agent/` 目录，以子进程方式运行，支持多会话并发。
+Efrex Code 是从 ChatUI-CLI 迁移而来的桌面 AI 代码助手。Vue 负责交互，Electron 主进程管理整个应用的会话，独立的 Bun worker 执行模型请求和工具调用。
 
-- 作者：Yaqi Li
-- 技术栈：Electron 42 · Vue 3 · Vite 8 · Bun · TypeScript
-- 打包产物：Windows x64（便携 zip / NSIS 安装包）
+**会话的生命周期比窗口和 worker 都长。** 切换项目或隐藏窗口时，任务仍能继续。空闲 worker 被回收后，下次发送可以从对话记录恢复上下文。应用退出后，未完成的任务需要用户重新发起。
 
----
-
-## 整体架构
+## 进程如何协作
 
 ```text
-Vue 3 界面（src/）
-  ↕ preload.cjs：受限 IPC 桥（window.agent / window.fileDialog）
-Electron 主进程（index.js + desktop/）
-  ├─ SessionProcessManager：应用级会话注册表，最多 4 个并发 worker，FIFO 排队
-  ├─ worker-transport：JSON Lines 通信、超时、Windows 进程树清理
-  └─ agent-host.mjs：主进程只读访问配置/历史（由 agent/desktop/host-api.ts 打包）
-  ↕ stdin 命令 / stdout 事件
-独立 worker 进程（agent/desktop/worker.ts）
-  └─ Agent 运行时：模型请求、工具执行、权限、transcript 与会话恢复
+Vue 3 · src/App.vue + src/composables/
+  │ window.agent 等接口
+  ▼
+preload.cjs ── Electron IPC ──► index.js + desktop/
+                                ├─ agent-host.mjs     配置、历史、项目与技能
+                                ├─ SessionRepository  会话快照、选中项与草稿
+                                └─ SessionProcessManager
+                                     │ worker-transport.js
+                                     │ stdin ↓ 命令   stdout ↑ 事件（JSON Lines）
+                                     ▼
+                               agent/desktop/worker.ts
+                                     └─ agent/src/query.ts → 模型与工具
 ```
 
-核心设计：**每个活动会话一个 worker，发送时按需启动**。浏览历史不启动进程（走 `host-api` 只读加载），续聊时才恢复专属 worker。空闲进程保留 60 秒后回收。
+桌面端有两条复用 Agent 代码的路径。
 
-详见：
+- **主进程直接调用**。[host-api.ts](agent/desktop/host-api.ts) 将兼容 Node 的能力导出为具名函数，构建到 `dist/agent-host.mjs`。读取历史、重命名会话、保存模型连接、查询项目上下文等操作都能独立完成，无需启动会话 worker。
+- **会话 worker 执行**。[worker.ts](agent/desktop/worker.ts) 直接引用 `agent/src/`，维护模型上下文，处理工具、权限、提问和对话记录。主进程启动子进程时将工作目录设为项目目录，通过 `EFREX_DESKTOP_SESSION_ID` 绑定会话。
 
-- `AGENTS.md` — 仓库规范、模块边界、UI 设计原则
-- `AGENT_SESSION_FLOW.md` — 多进程会话接入的完整调用链与设计依据
-- `agent/README.desktop.md` — CLI 核心迁移状态
-- `agent/desktop/HOST_API.md` — 主进程复用 agent 代码的唯一入口约定
+渲染层通过 [preload.cjs](preload.cjs) 暴露的接口访问桌面能力。会话走 `window.agent`，文件选择、工作区文件、侧栏终端和窗口控制分别走 `fileDialog`、`workspaceFiles`、`sidebarTerminal` 和 `windowControls`。
 
----
+## 一条消息如何执行
 
-## 目录结构
+### 1. 打开会话与预热
+
+[SessionProcessManager](desktop/session-manager.js) 用项目真实路径和会话 UUID 组成 `sessionKey`，Windows 下路径统一转为小写。打开新对话时优先复用同项目尚未开始的会话，有草稿的优先。新建时立即分配 UUID。
+
+历史列表先注册元数据。打开会话时，`ensureLoaded()` 通过 Host 读取正文，同一会话的并发读取共享一次加载。**界面加载历史和 worker 恢复上下文是两步**。前者让用户看到消息，后者通过 `initialize` 的 `resume` 参数让 Agent 接着上次的对话工作。
+
+[useSessionStore.js](src/composables/useSessionStore.js) 会延迟请求预热当前会话。调度器只为最近选中的会话保留一个预热进程，有正式任务排队或没有空位时跳过。发送和预热共享初始化过程，预热失败后发送时可以重试。
+
+### 2. 提交与两层排队
+
+| 队列 | 何时进入 | 如何继续 |
+| --- | --- | --- |
+| [渲染层消息队列](src/composables/useMessageQueue.js) | 同一会话忙碌时继续输入 | 消息暂存在该会话的 `queuedMessages`，会话空闲后依次提交 |
+| [主进程调度队列](desktop/session-manager.js) | 主进程接受一轮新任务 | `drain()` 按 FIFO 调度各会话，复用已有 worker 或分配新进程 |
+
+[主进程](index.js) 在 `agent:send` 中校验输入、粘贴图片以及当前窗口获准使用的附件路径。管理器按 `submissionId` 去重，同一会话重试已接受的提交会得到原结果。每次新提交生成独立的 `runId`。同一会话已有活动任务时，管理器拒绝另一轮直接提交。
+
+默认最多 **6 个会话 worker**，预热和空闲进程也占用名额。空闲 **10 分钟**后回收。队首任务需要新进程且名额已满时，优先回收空闲进程。如果所有进程都在工作，队首任务继续等待。
+
+### 3. 执行、等待与取消
 
 ```text
-/
-├─ index.js               Electron 主进程：IPC、窗口、托盘、通知
-├─ preload.cjs            renderer 安全桥
-├─ vite.config.js         renderer 构建
-├─ src/                   Vue 3 渲染层
-│  ├─ App.vue             主界面：会话、输入、消息流、授权
-│  ├─ components/         Sidebar、ChatComposer、ToolCallCard、StructuredDiff 等 25 个组件
-│  ├─ conversation.js     流式事件 → 界面消息（文本/推理/工具调用）
-│  ├─ session-state.js    主进程与 renderer 共用的纯事件 reducer
-│  └─ session-order.js    会话排序
-├─ desktop/               主进程会话管理
-│  ├─ session-manager.js  并发上限 4、FIFO 调度、空闲回收
-│  ├─ session-repository.js  会话状态持久化（原子替换）
-│  └─ worker-transport.js 开发态 Bun / 打包态 exe 的 worker 启动
-├─ agent/                 Agent 运行时（独立 Bun 工程，见下文）
-├─ tests/                 node --test 测试：会话、桥接、diff、markdown
-├─ dist/                  构建产物（不提交）
-└─ release/               打包输出（不提交）
+submitted → queued → starting → running ⇄ waiting
+                                   │
+                                   ├─ done / cancelled → idle
+                                   ├─ error            → error
+                                   └─ exit             → interrupted
 ```
 
----
+- **启动**。主进程等待 worker 就绪，完成 `initialize`，同步 `set_permission_mode`，再下发 `send`。普通消息进入 `query()` 循环。手动 `/compact` 走上下文压缩分支，需要已有消息且不能携带附件。
+- **等待**。工具授权或用户提问会让会话进入 `waiting`，此时仍占用 worker。回复须匹配当前 `runId` 和待处理请求 ID。所有待处理请求解决后才回到 `running`。
+- **取消**。排队或启动中的任务由主进程直接撤销。已运行或正在等待的任务通过 `cancel` 通知对应 worker。任务结束后调度器继续处理队列。
 
-## agent/ 目录（Agent 运行时）
+### 4. 流式事件如何更新界面
 
-从 `F:\ChatUI-Cli` 迁移的完整 TypeScript 实现，保持原路径与 import 结构，由 Bun 驱动。
+主进程将事件封装成 `{ sessionKey, runId, seq, event }`，先更新自己的会话状态，再广播给渲染层。两端共用 [session-state.js](src/session-state.js) 的 `reduceSessionEvent()`，由 [conversation.js](src/conversation.js) 把文本、推理、工具调用和结果组织成可显示的消息。
 
-### 桌面接入层 `agent/desktop/`
+- `sessionKey` 决定更新哪条会话，切换页面不会改变后台事件的归属。
+- `runId` 区分同一会话的不同轮次，`submitted` 建立新轮次，旧轮次的迟到事件会被忽略。
+- `seq` 在每个会话内单调递增。渲染层丢弃重复或过期事件，合并快照时保留本地草稿、排队消息和滚动位置。
 
-| 文件 | 职责 |
+## 哪些状态可以恢复
+
+| 场景 | 恢复机制 |
 | --- | --- |
-| `worker.ts` | 桌面 worker 入口：维护单会话运行状态，调用 `query()`，输出事件，保存/恢复会话 |
-| `host-api.ts` | 主进程导入 `agent/src` 的**唯一入口**，打包为 `dist/agent-host.mjs` |
-| `*.test.ts` | 桥接、取消、权限、设置、文件编辑等 13 个测试文件 |
+| 切换会话或关闭到托盘 | 主进程继续调度，worker 继续执行。托盘菜单中的“退出”才会触发应用清理 |
+| 渲染页面重载 | `agent:snapshot` 返回活动会话的完整状态、选中项和草稿。非活动会话可省略正文，打开时再取 |
+| worker 回收后续聊 | worker 从 Agent 保存的对话记录（transcript）恢复模型上下文 |
+| 应用重新启动 | 从桌面快照恢复会话索引和草稿。上次仍处于活动状态的任务标记为 `interrupted`，不会自动重放 |
 
-### 核心 `agent/src/`
+[SessionRepository](desktop/session-repository.js) 在 Electron 的 `userData/session-state/` 下维护 `sessions.json`，草稿图片单独存放在 `draft-images/`。快照采用临时文件替换写入。完整对话记录由 worker 通过 [sessionStorage.ts](agent/src/utils/sessionStorage.ts) 写入，桌面快照只保存恢复界面所需的信息。
 
-- `query.ts` — Agent 查询主循环
-- `tools/` — 内置工具：Bash、PowerShell、FileRead、FileWrite、FileEdit、Glob、Grep、WebFetch、WebSearch、WebScrape、AskUserQuestion、MCP、TaskCreate/Get/List/Update
-- `services/` — API 客户端（Anthropic / OpenAI 兼容）、compact 压缩、MCP、OAuth、用量统计
-- `commands/` — 斜杠命令：/clear /compact /effort /model /resume /status /theme /login /mcp 等
-- `utils/` — 设置（`~/.efrex/settings.json`）、权限、会话历史、消息处理、安全存储、内置 ripgrep
-- `components/` + `ink/` — 原终端 Ink UI（保留作为交互语义参考，GUI 组件在根 `src/components/` 独立演进）
-- `skills/`、`memdir/`、`state/`、`hooks/` — 技能、记忆、状态与权限钩子
+**排队消息的恢复取决于提交到了哪一层。** 主进程已接收、仍在 `queued` 或 `starting` 的提交可从检查点恢复为草稿。仅在渲染层 `queuedMessages` 中等待的追问保存在内存中，重启后不会恢复。
 
-### workspace 包 `agent/packages/`
+项目信任和工具授权分别处理。主进程检查工作区信任状态，worker 按本轮权限模式处理工具请求。恢复快照或历史时，`bypassPermissions` 会回到 `default`。
 
-- `@ant/ink` — 定制 Ink 终端渲染
-- `@ant/model-provider` — Gemini / Grok / OpenAI 提供商适配
-- `agent-tools`、`mcp-client`、`color-diff-napi`
+## 本地开发与验证
 
----
-
-## 常用命令
-
-在仓库根目录执行（开发依赖 Bun）：
+准备 Node.js、npm 和 Bun，在仓库根目录执行。
 
 ```bash
-npm install              # 安装根依赖
-npm run dev              # Vite 开发服务器（含 agent:host 构建）
-npm start                # 构建并启动 Electron（自动先 bun install）
-npm run build            # 生产 renderer + host 模块
-
-npm run agent:test       # agent 运行时测试（bun test）
-npm run test:host        # 主进程 host 边界测试
-npm run test:sessions    # 会话并发/恢复/草稿测试
-npm run test:electron    # 端到端 Electron 会话测试
-
-npm run package:portable # 便携版 → release/Efrex-Code-Windows-x64.zip
-npm run package:win      # NSIS 安装包（需下载构建辅助工具）
+npm install
+npm start
 ```
 
----
+`npm start` 通过 `prestart` 安装锁定的 Agent 依赖，随后构建渲染层和 Host 模块并启动 Electron。单独运行构建或测试前，可先执行 `npm run agent:install`。
 
-## 关键行为约定
+| 命令 | 用途 |
+| --- | --- |
+| `npm run dev` | 构建 Host 并启动 Vite。Electron 可通过 `VITE_DEV_SERVER_URL` 加载开发页面 |
+| `npm run build` | 构建 Vue 页面和 Host 模块 |
+| `npm run agent:compile` | 将 worker 编译为独立的 `desktop-worker.exe` |
+| `npm run test:sessions` / `npm run test:host` | 验证会话机制和 Host 接口 |
+| `npm run agent:test` / `npm run test:electron` | 验证 worker 行为和 Electron 会话流程 |
+| `npm run test:workspaces` / `npm run test:workspace-ui` / `npm run test:skills` | 验证工作区、桌面交互和技能 |
+| `npm run package:portable` / `npm run package:win` | 生成 Windows x64 便携包或 NSIS 安装包，输出到 `release/` |
 
-- **进程边界**：模型请求、工具执行、会话状态只在 `worker.ts`；只读配置/历史走 `host-api.ts`；renderer 不直接 import Node/Agent 模块。
-- **会话**：新会话 UUID 发送前分配，一进程只服务一个会话；`submissionId` 去重、`runId` 区分轮次。
-- **后台运行**：关窗隐藏到托盘，任务不中断；完成/等待输入时系统通知；退出时保存草稿并清理进程树。
-- **附件**：文本文件 ≤128 KiB、图片 ≤10 MiB 进入模型请求，其余只传路径供工具读取。
-- **配置**：`~/.efrex/settings.json`，支持 OpenAI 兼容与 Anthropic 接口；密钥只写入 worker，不回传。
-- **代码风格**：两空格缩进、无分号、单引号；Vue 组件 PascalCase；UI 遵循极简、内容优先的浅色设计（详见 `AGENTS.md`）。
+[worker-transport.js](desktop/worker-transport.js) 优先使用 `EFREX_WORKER_PATH` 指定的程序，其次查找安装包内的 `agent-worker/`。开发环境通常由 Bun 直接运行 TypeScript 入口，可用 `EFREX_BUN_PATH` 指定 Bun。找不到 Bun 时再尝试本地编译产物。
+
+## 修改机制时从哪里入手
+
+- 改界面交互先看 [App.vue](src/App.vue)、[composables](src/composables/) 和 [Vue 组件](src/components/)。渲染层通过 IPC 调用桌面能力。
+- 改会话调度先看 [session-manager.js](desktop/session-manager.js)。新增事件时同步检查两端共享的状态处理和消息展示。
+- 改模型或工具行为先看 [worker.ts](agent/desktop/worker.ts) 和 [Agent 核心](agent/src/)。主进程需要复用的函数按 [Host API 约定](agent/desktop/HOST_API.md) 导出。
+- 仓库规范见 [AGENTS.md](AGENTS.md)，会话接入的设计背景见 [AGENT_SESSION_FLOW.md](AGENT_SESSION_FLOW.md)。

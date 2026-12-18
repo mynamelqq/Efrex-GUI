@@ -1,15 +1,28 @@
 import { randomUUID } from 'node:crypto'
-import { readdir, readFile, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { copyFile, readdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { getEfrexConfigHomeDir } from './envUtils.js'
 import { validateUuid } from './sessionStoragePortable.js'
-import { readDesktopSessionHeader } from './sessionHistory.js'
+import { desktopPlansDirectory, readDesktopSessionHeader } from './sessionHistory.js'
 
 type TranscriptEntry = Record<string, any>
 
 const workspaceKey = (value: string) => {
   const path = resolve(value)
   return process.platform === 'win32' ? path.toLowerCase() : path
+}
+
+async function forkPlan(workspace: string, entries: TranscriptEntry[], id: string) {
+  const source = entries.find(entry => entry.slug)?.slug
+  if (typeof source !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(source)) return
+  const directory = desktopPlansDirectory(workspace)
+  try {
+    await copyFile(join(directory, source + '.md'), join(directory, id + '.md'), constants.COPYFILE_EXCL)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
+  return id
 }
 
 let pendingBranch: Promise<unknown> = Promise.resolve()
@@ -93,8 +106,9 @@ async function writeDesktopBranch(workspace: string, sessionId: string, assistan
     .flatMap(entry => entry.replacements || [])
     .filter(record => selected.some(entry => Array.isArray(entry.message?.content) && entry.message.content.some((block: any) => block.type === 'tool_use' && block.id === record.toolUseId)))
   let parentUuid: string | null = null
+  const slug = await forkPlan(workspace, selected, id)
   const forked = selected.map(entry => {
-    const copy = { ...entry, sessionId: id, parentUuid, isSidechain: false,
+    const copy = { ...entry, slug, sessionId: id, parentUuid, isSidechain: false,
       forkedFrom: { sessionId, messageUuid: entry.uuid } }
     parentUuid = entry.uuid
     return copy

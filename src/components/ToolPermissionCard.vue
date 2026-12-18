@@ -5,7 +5,8 @@
       <h3 id="tool-permission-title">{{ toolTitle }}</h3>
     </div>
 
-    <div v-if="isWebSearch" class="permission-web">
+    <div v-if="isEnterPlan" class="permission-input">先探索项目并编写计划，批准后再执行。</div>
+    <div v-else-if="isWebSearch" class="permission-web">
       <p class="permission-search-query">{{ parsedInput?.query || parsedInput?.search_query || parsedInput?.q || '' }}</p>
       <span v-if="parsedInput?.limit" class="permission-web-meta">最多 {{ parsedInput.limit }} 条结果</span>
     </div>
@@ -30,7 +31,7 @@
     </div>
 
     <div class="permission-buttons">
-      <button class="permission-allow" type="button" @click="$emit('decide', true)"><span class="permission-number">1</span>允许本次<Icon name="check" /></button>
+      <button class="permission-allow" type="button" @click="$emit('decide', true)"><span class="permission-number">1</span>{{ isEnterPlan ? '进入计划模式' : '允许本次' }}<Icon name="check" /></button>
       <button class="permission-deny" type="button" @click="$emit('decide', false)"><span class="permission-number">2</span>拒绝</button>
     </div>
   </section>
@@ -50,6 +51,7 @@ defineEmits(['decide'])
 
 const toolName = computed(() => String(props.permission.tool || '工具'))
 const normalizedName = computed(() => toolName.value.toLowerCase().replace(/[^a-z]/g, ''))
+const isEnterPlan = computed(() => toolName.value === 'EnterPlanMode')
 const isWebSearch = computed(() => /websearch$/.test(normalizedName.value))
 const isWebFetch = computed(() => /web(scrape|fetch)$/.test(normalizedName.value))
 const isFileEdit = computed(() => /^(file)?edit(tool)?$/.test(normalizedName.value))
@@ -58,6 +60,7 @@ const toolTitle = computed(() => {
   if (isWebSearch.value) return '允许搜索网页？'
   if (isWebFetch.value) return '允许读取网页？'
   const names = {
+    enterplanmode: '进入计划模式？',
     read: '允许读取文件？',
     write: '允许写入文件？',
     edit: '允许编辑文件？',
@@ -71,6 +74,7 @@ const toolTitle = computed(() => {
   return names[normalizedName.value] || toolName.value
 })
 const toolIcon = computed(() => {
+  if (isEnterPlan.value) return 'plan-mode'
   if (/read|file|write|edit|^delete$/.test(normalizedName.value)) return 'file'
   if (/glob|grep|search|webfetch|webscrape/.test(normalizedName.value)) return 'search'
   if (/bash|shell|powershell|terminal|exec/.test(normalizedName.value)) return 'terminal'

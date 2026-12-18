@@ -88,8 +88,8 @@ async function run() {
     })()`)
     const press = key => evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', bubbles: true, cancelable: true }))`)
     await typeCommand('/')
-    await until(() => evaluate("document.querySelectorAll('.command-popup [role=option]').length === 4"), 'slash suggestions')
-    assert.deepEqual(await evaluate("[...document.querySelectorAll('.command-popup [role=option]')].map(item => item.textContent.trim())"), ['上下文用量', 'MCP 服务器', '压缩上下文', '创建新分支'])
+    await until(() => evaluate("document.querySelectorAll('.command-popup [role=option]').length === 5"), 'slash suggestions')
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.command-popup [role=option]')].map(item => item.textContent.trim())"), ['上下文用量', 'MCP 服务器', '压缩上下文', '计划模式', '创建新分支'])
     await typeCommand('/branch')
     await press('Enter')
     await until(() => evaluate("document.querySelector('.command-popup')?.textContent.includes('暂无可创建分支')"), 'empty branch')
@@ -317,13 +317,13 @@ async function run() {
     await evaluate(`document.querySelector('.recent-link.is-active').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 120, clientY: 160 }))`)
     await until(() => evaluate(`!!document.querySelector('.project-context-menu[aria-label="会话操作"]')`), 'session context menu')
     await evaluate("document.querySelector('.project-context-item').click()")
-    await until(() => evaluate("!!document.querySelector('.rename-session[open]')"), 'rename dialog')
+    await until(() => evaluate("document.activeElement.matches('.chat-header h2 input')"), 'inline rename')
     await evaluate(`(() => {
-      const input = document.querySelector('.rename-session input')
+      const input = document.querySelector('.chat-header h2 input')
       input.value = '  更名后的会话  '
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })()`)
-    await evaluate("document.querySelector('.rename-session .settings-save').click()")
+    await evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))")
     await until(() => evaluate(`!document.querySelector('.rename-session') && document.querySelector('.recent-link.is-active .session-link-title')?.textContent === '更名后的会话' && document.querySelector('.chat-header-title h2')?.textContent === '更名后的会话'`), 'renamed sidebar and chat')
     assert.equal(await evaluate(`window.agent.history().then(items => items.find(item => item.id === '${id}').title)`), '更名后的会话')
     assert.equal(await evaluate(`document.querySelectorAll('.agent-run-toggle.running').length`), 0)
@@ -359,14 +359,16 @@ async function checkPermissionModes(win, evaluate, until) {
     el.dispatchEvent(event)
     return event.defaultPrevented
   })()`)
-  const waitForMode = label => until(() => evaluate(`document.querySelector('.permission-pill:enabled')?.textContent.trim() === '${label}'`), label)
+  const waitForMode = label => until(() => evaluate(label === 'Plan Mode'
+    ? "!!document.querySelector('.chat-compose .plan-token')"
+    : `document.querySelector('.permission-pill:enabled')?.textContent.trim() === '${label}'`), label)
   const chooseBypass = async () => {
-    await evaluate(`document.querySelector('.permission-pill').click()`)
+    await evaluate(`document.querySelector('.permission-picker > button').click()`)
     await evaluate(`document.querySelector('.permission-menu:not(.permission-menu-leave-active) .permission-menu-item.is-danger').click()`)
     await until(() => evaluate(`!!document.querySelector('.bypass-dialog[open]')`), 'Bypass dialog')
     assert.equal(await evaluate(`document.activeElement.matches('.bypass-cancel')`), true)
     assert.equal(await evaluate(`document.querySelector('#bypass-workspace').textContent.trim()`), workspace)
-    assert.equal(await evaluate(`document.querySelector('.permission-pill').textContent.trim()`), 'Plan Mode')
+    assert.equal(await evaluate(`document.querySelector('.chat-compose .plan-token').textContent.trim()`), '计划模式')
   }
   await waitForMode('Default')
   const input = '.chat-compose textarea'

@@ -2,15 +2,15 @@
   <div ref="pickerRef" class="permission-picker">
     <button
       type="button"
-      class="permission-pill"
-      :class="[`is-${currentOption.tone}`, { 'is-open': open }]"
+      :class="[planning ? 'square-button' : ['permission-pill', `is-${currentOption.tone}`], { 'is-open': open }]"
       :disabled="disabled"
       :title="`${currentOption.title} · 输入框内 Shift+Tab`"
       aria-haspopup="menu"
       :aria-expanded="open"
       @click="toggle"
     >
-      <span>{{ currentOption.title }}</span>
+      <Icon v-if="planning" name="hand" />
+      <span v-else>{{ currentOption.title }}</span>
     </button>
 
     <Transition name="permission-menu">
@@ -64,13 +64,6 @@ const PERMISSION_OPTIONS = [
     tone: 'default'
   },
   {
-    mode: 'plan',
-    title: 'Plan Mode',
-    description: '仅只读分析与规划，不修改文件',
-    icon: 'plan-mode',
-    tone: 'plan'
-  },
-  {
     mode: 'acceptEdits',
     title: 'Accept edits',
     description: '自动批准文件编辑，命令仍需确认',
@@ -96,7 +89,8 @@ const emit = defineEmits(['update:modelValue'])
 const pickerRef = ref(null)
 const open = ref(false)
 
-const currentOption = computed(() =>
+const planning = computed(() => props.modelValue === 'plan')
+const currentOption = computed(() => planning.value ? { title: '权限模式' } :
   PERMISSION_OPTIONS.find(item => item.mode === props.modelValue) || PERMISSION_OPTIONS[0]
 )
 

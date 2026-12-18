@@ -35,6 +35,7 @@ import {randomUUID}from "crypto"
 import { asSystemPrompt, SystemPrompt } from './prompt.js'
 import { getMcpUpdate, isMcpInstructionsDeltaEnabled } from './utils/mcpInstructionsDelta.js'
 import { logForDebugging } from './utils/debug.js'
+import { getPlanModeAttachments } from './utils/attachments.js'
 import { createAttachmentMessage } from './utils/messages.js'
 import { CanUseToolFn } from './hooks/useCanUseTool.js'
 import { applyToolResultBudget } from './utils/toolResultStorage.js'
@@ -356,7 +357,10 @@ async function* queryLoop(
         }
       }
       for await (const message of queryModelWithStreamingImpl({
-        messages: prependUserContext(messagesForQuery, requestContext),
+        messages: prependUserContext([
+          ...messagesForQuery,
+          ...getPlanModeAttachments(toolUseContext).map(createAttachmentMessage),
+        ], requestContext),
         systemPrompt: fullSystemPrompt,
         thinkingConfig: toolUseContext.options.thinkingConfig,
         tools: toolUseContext.options.tools,
@@ -599,7 +603,7 @@ async function* queryLoop(
 
     const toolUpdates = streamingToolExecutor
       ? streamingToolExecutor.getRemainingResults()
-      : runTools(toolUseBlocks, assistantMessages, toolUseContext)//流式执行器存在，走 StreamingToolExecutor；否则回退到传统的 runTools 批处理执行器。
+      : runTools(toolUseBlocks, assistantMessages, toolUseContext, canUseTool)//流式执行器存在，走 StreamingToolExecutor；否则回退到传统的 runTools 批处理执行器。
 
     for await (const update of toolUpdates) {
       if (update.message) {

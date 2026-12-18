@@ -383,7 +383,7 @@ const openProjectMenu = ({ event, project, session }) => {
   }
 }
 
-const toggleProjectMenu = (event, project, fromHeader = false) => {
+const toggleProjectMenu = (event, project) => {
   cancelHoverCard()
   if (contextMenu.value?.anchor === event.currentTarget) {
     closeProjectMenu()
@@ -393,7 +393,6 @@ const toggleProjectMenu = (event, project, fromHeader = false) => {
   contextMenu.value = {
     project,
     anchor: event.currentTarget,
-    fromHeader,
     x: rect.left,
     y: rect.bottom + 6
   }
@@ -402,15 +401,6 @@ const toggleProjectMenu = (event, project, fromHeader = false) => {
 const closeProjectMenu = () => {
   contextMenu.value = null
 }
-
-const headerMenuOpen = computed(() => !!contextMenu.value?.fromHeader)
-const toggleHeaderMenu = event => {
-  const project = projects.value.find(item => workspaceKey(item.workspace) === workspaceKey(props.workspace))
-  if (project) toggleProjectMenu(event, project, true)
-}
-
-watch([() => props.workspace, () => props.activeSessionId], closeProjectMenu)
-defineExpose({ headerMenuOpen, toggleHeaderMenu })
 
 const handleSidebarScroll = () => {
   cancelHoverCard()

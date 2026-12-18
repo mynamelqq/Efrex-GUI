@@ -102,37 +102,20 @@
           aria-label="输入任务指令"
           placeholder="描述要执行的任务，Ctrl+Enter 运行"
           @paste="handlePaste"
+          @plan="$emit('change-permission-mode', $event)"
           @submit="submit"
         />
 
         <div class="composer-toolbar">
           <div class="composer-left">
-            <div ref="attachmentPicker" class="attachment-picker">
-              <button
-                type="button"
-                class="square-button"
-                :disabled="busy"
-                aria-label="添加上下文"
-                aria-haspopup="menu"
-                :aria-expanded="isAttachmentMenuOpen"
-                @click="isAttachmentMenuOpen = !isAttachmentMenuOpen"
-              >
-                <Icon name="plus" />
-              </button>
-              <Transition name="attachment-menu">
-                <div v-if="isAttachmentMenuOpen" class="attachment-menu" role="menu">
-                  <div class="attachment-menu-label">添加</div>
-                  <button type="button" role="menuitem" @click="pickAttachment('file')">
-                    <span class="attachment-menu-icon"><Icon name="file" /></span>
-                    <span>文件</span>
-                  </button>
-                  <button type="button" role="menuitem" @click="pickAttachment('folder')">
-                    <span class="attachment-menu-icon"><Icon name="folder" /></span>
-                    <span>项目目录</span>
-                  </button>
-                </div>
-              </Transition>
-            </div>
+            <ComposerActions
+              home
+              :disabled="busy"
+              :mode-disabled="modeDisabled"
+              :planning="sessionTarget?.permissionMode === 'plan'"
+              @pick="pickAttachment"
+              @mode="$emit('change-permission-mode', $event); textareaRef?.focus()"
+            />
           </div>
 
           <div class="composer-right">
@@ -165,12 +148,14 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import AttachmentStrip from './AttachmentStrip.vue'
+import ComposerActions from './ComposerActions.vue'
 import CommandTextarea from './CommandTextarea.vue'
 import { usePasteAttachments } from '../composables/usePasteAttachments.js'
 import { getNameFromPath } from '../utils/imagePaste.js'
 import { workspaceKey } from '../utils/workspace.js'
 
 const props = defineProps({
+  modeDisabled: Boolean,
   error: { type: String, default: '' },
   modelValue: { type: String, default: '' },
   sessionTarget: { type: Object, default: null },
@@ -182,6 +167,7 @@ const props = defineProps({
 })
 
 const emit = defineEmits([
+  'change-permission-mode',
   'update:modelValue',
   'update:attachments',
   'send',
@@ -224,8 +210,6 @@ const submit = () => {
   emit('send', { text: draft.value.trim(), skills, ...buildPayload(), rawAttachments: [...attachments.value] })
 }
 
-const attachmentPicker = ref(null)
-const isAttachmentMenuOpen = ref(false)
 const projectPicker = ref(null)
 const projectSearchInput = ref(null)
 const isProjectMenuOpen = ref(false)
@@ -265,7 +249,6 @@ const clearProject = () => {
 
 
 const pickAttachment = async type => {
-  isAttachmentMenuOpen.value = false
   const picker = type === 'folder' ? window.fileDialog?.pickFolder : window.fileDialog?.pickFiles
   if (!picker) return
 
@@ -283,11 +266,9 @@ const handlePaste = event => pasteAttachments(event, () => draft.value, next => 
 const closeMenus = event => {
   if (event.type === 'keydown' && event.key !== 'Escape') return
   if (event.type === 'click') {
-    if (!attachmentPicker.value?.contains(event.target)) isAttachmentMenuOpen.value = false
     if (!projectPicker.value?.contains(event.target)) isProjectMenuOpen.value = false
     return
   }
-  isAttachmentMenuOpen.value = false
   isProjectMenuOpen.value = false
 }
 

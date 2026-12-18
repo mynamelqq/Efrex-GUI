@@ -41,6 +41,7 @@ export function projectDesktopMessages(records: any[], timings = new Map<string,
         const tool = toolsById.get(block.tool_use_id)
         if (tool) {
           tool.result = result
+          if (message.desktopPlanReview?.toolUseId === block.tool_use_id) tool.planReview = message.desktopPlanReview
           if (message.toolUseResult != null) tool.toolUseResult = message.toolUseResult
           tool.status = block.is_error ? 'error' : 'done'
         } else {

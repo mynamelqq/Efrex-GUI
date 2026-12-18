@@ -10,6 +10,9 @@ const props = defineProps({
 })
 
 const icons = {
+  download: '<path d="M12 3v12m-4-4 4 4 4-4M4 15v2a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-2"/>',
+  enlarge: '<path d="M4 9V5a1 1 0 0 1 1-1h4m6 0h4a1 1 0 0 1 1 1v4m0 6v4a1 1 0 0 1-1 1h-4m-6 0H5a1 1 0 0 1-1-1v-4"/>',
+  thumb: '<path d="M7.5 10 11 4c.8-1.6 3-.8 3 1v4h4.4a2 2 0 0 1 2 2.4l-1.5 7a2 2 0 0 1-2 1.6H10l-2.5-1M3.5 10h4v10h-4z"/>',
   present: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="m10 8 5 2.5-5 2.5zM12 17v4m-4 0h8"/>',
   trash: '<path d="M3.5 6.5h17M9 6.5V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1.5M6 6.5l.8 12.6a2 2 0 0 0 2 1.9h6.4a2 2 0 0 0 2-1.9L18 6.5M10 10.5v6M14 10.5v6"/>',
   personalize: '<path d="M4 7h5m4 0h7M4 17h9m4 0h3"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/>',
@@ -67,7 +70,7 @@ const icons = {
   sidebar: '<path d="M4 5h16v14H4zM9 5v14"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   hand: '<path d="M18 11V6a2 2 0 0 0-4 0"/><path d="M14 10V4a2 2 0 0 0-4 0v2"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>',
-  'plan-mode': '<circle cx="12" cy="12" r="8.5"/><path d="M9.75 9v6M14.25 9v6"/>',
+  'plan-mode': '<rect x="5" y="4" width="14" height="17" rx="3"/><rect x="9" y="2" width="6" height="4" rx="1.5" fill="var(--surface)"/><path d="m8.5 11 1 1 2-2M14 11h2M9 16h7"/>',
   'shield-code': '<path d="M12 3 5 6v5.5c0 4.6 3 8.1 7 9.5 4-1.4 7-4.9 7-9.5V6l-7-3Z"/><path d="m9.5 10 2 2-2 2M13 14h2"/>',
   'shield-alert': '<path d="M12 3 5 6v5.5c0 4.6 3 8.1 7 9.5 4-1.4 7-4.9 7-9.5V6l-7-3Z"/><path d="M12 8.5v4M12 15.5h.01"/>',
   pin: '<path d="M15.5 4.5 19.5 8.5l-1.8 1.8-1.2-.4-3.2 3.2.6 2.7-1.4 1.4-3.1-3.1L5 18.5l4.4-4.4-3.1-3.1 1.4-1.4 2.7.6 3.2-3.2-.4-1.2 2.3-1.3Z"/>',

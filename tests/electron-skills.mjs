@@ -63,10 +63,19 @@ async function run() {
     await until(() => evaluate(`document.querySelector('.command-popup')?.textContent.includes('${description}')`), description, 2000)
     await type('')
   }
+  await type('/late')
+  await until(() => evaluate("!!document.querySelector('.command-popup [role=option]')"), 'skill option')
+  await evaluate("document.querySelector('.command-popup [role=option]').click()")
+  await until(() => evaluate("document.querySelector('.skill-token')?.textContent === '/late'"), 'original skill name')
+  await evaluate("document.querySelector('.skill-token').dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))")
+  await until(() => evaluate("document.querySelector('.editor-token-hint:popover-open')?.textContent.includes('Changed')"), 'skill hint')
+  await type('')
   rmSync(dir, { recursive: true })
   await type('/')
-  await until(() => evaluate(`document.querySelector('.command-popup')?.textContent.includes('/verify') &&
-    !document.querySelector('.command-popup').textContent.includes('/late')`), 'removed', 2000)
+  await until(() => evaluate(`(() => {
+    const names = [...document.querySelectorAll('.command-popup .is-skill .description')].map(el => el.textContent.trim())
+    return names.includes('verify') && !names.includes('late')
+  })()`), 'removed', 2000)
   console.log('Skill refresh passed')
   app.exit(0)
 }

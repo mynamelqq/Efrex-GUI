@@ -38,7 +38,7 @@
         <span v-if="panel.name === '/mcp' && !unavailable">{{ mcpPreview }}</span>
         <button class="square-button" type="button" aria-label="关闭" @click="dismiss"><Icon name="close" /></button>
       </header>
-      <div v-if="panel.name === '/compact' || panel.name === '/branch'" class="notice">{{ commandNotice }}</div>
+      <div v-if="panel.name === '/plan' || panel.name === '/compact' || panel.name === '/branch'" class="notice">{{ commandNotice }}</div>
       <div v-else-if="!session?.id" class="notice">请先选择项目</div>
       <div v-else-if="unavailable" class="notice">会话暂不可用，请稍后重试</div>
       <template v-else-if="panel.name === '/status'">
@@ -71,6 +71,11 @@
     :aria-controls="suggestions.length ? listId : undefined"
     :aria-activedescendant="suggestions.length ? listId + selected : undefined"
     aria-autocomplete="list"
+    @mouseover="tokenHint.show($event)"
+    @mouseleave="tokenHint.hide()"
+    @scroll="tokenHint.hide()"
+    @mousedown="tokenHint.hide()"
+    @keydown.capture="tokenHint.hide()"
     @focus="onFocus"
     @blur="onBlur"
     @input="onInput"
@@ -79,13 +84,17 @@
     @mouseup="updateSlashQuery"
     @paste="onPaste"
   ></div>
+  <EditorTokenHint ref="tokenHint" />
 </template>
 
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue'
+import { planArgument } from '../plan-command.js'
 import { compactInstructions } from '../compact-command.js'
 import { activeStatuses } from '../session-state.js'
 import Icon from './Icon.vue'
+import EditorTokenHint from './EditorTokenHint.vue'
+import { createEditorToken } from './editorToken.js'
 import McpServerList from './McpServerList.vue'
 
 defineOptions({ inheritAttrs: false })
@@ -96,10 +105,11 @@ const props = defineProps({
   placeholder: { type: String, default: '' }
 })
 
-const emit = defineEmits(['submit', 'branch', 'paste'])
+const emit = defineEmits(['submit', 'branch', 'paste', 'plan'])
 const draft = defineModel({ type: String, required: true })
 
 const input = ref(null)
+const tokenHint = ref(null)
 const popup = ref(null)
 const listRef = ref(null)
 const focused = ref(false)
@@ -124,6 +134,7 @@ const commands = [
   { kind: 'command', name: '/status', icon: 'context', label: '上下文用量' },
   { kind: 'command', name: '/mcp', icon: 'server', label: 'MCP 服务器' },
   { kind: 'command', name: '/compact', icon: 'fold', label: '压缩上下文' },
+  { kind: 'command', name: '/plan', icon: 'plan-mode', label: '计划模式' },
   { kind: 'command', name: '/branch', icon: 'flow', label: '创建新分支' }
 ]
 
@@ -175,7 +186,8 @@ const availableSkills = computed(() => {
   return Array.from(byName.values())
 })
 
-const isEmpty = computed(() => !draft.value && currentSkills.value.length === 0)
+const planning = computed(() => props.session?.permissionMode === 'plan')
+const isEmpty = computed(() => !planning.value && !draft.value && currentSkills.value.length === 0)
 
 const usage = computed(() => props.session?.contextUsage)
 const usagePreview = computed(() => usage.value?.capacity
@@ -247,22 +259,46 @@ watch(selected, index => {
 
 // 创建不可拆分的 inline skill token 元素
 function createSkillTokenNode(skillName) {
-  const token = document.createElement('span')
-  token.className = 'skill-token'
-  token.setAttribute('contenteditable', 'false')
+  const command = '/' + skillName
+  const token = createEditorToken({
+    kind: 'skill',
+    label: command,
+    command,
+    description: availableSkills.value.find(item => item.name === skillName)?.description || '调用技能'
+  })
   token.dataset.skill = skillName
-
-  const slash = document.createElement('span')
-  slash.className = 'skill-token-slash'
-  slash.textContent = '/'
-
-  const name = document.createElement('span')
-  name.className = 'skill-token-name'
-  name.textContent = skillName
-
-  token.append(slash, name)
   return token
 }
+
+// 模式属于会话，独立于草稿和技能列表。
+function syncPlanToken() {
+  const root = input.value
+  if (!root) return
+  const existing = root.querySelector('.plan-token')
+  if (!planning.value) {
+    if (existing) tokenHint.value?.hide()
+    existing?.remove()
+    return
+  }
+  if (existing) return
+  const token = createEditorToken({
+    kind: 'plan',
+    label: '计划模式',
+    command: '/plan',
+    icon: 'plan-mode',
+    description: '先探索项目并编写计划，批准后再执行。按退格键退出。'
+  })
+  token.addEventListener('mousedown', event => {
+    if (event.button !== 0) return
+    event.preventDefault()
+    root.focus()
+    placeCaretAfter(token)
+  })
+  root.prepend(token)
+  if (document.activeElement === root && !draft.value) placeCaretAfter(token)
+}
+
+watch(planning, syncPlanToken, { flush: 'post' })
 
 function isSkillToken(node) {
   return node?.nodeType === Node.ELEMENT_NODE && node.classList?.contains('skill-token')
@@ -278,6 +314,7 @@ function serializeEditor() {
     const children = Array.from(node.childNodes)
     for (let i = 0; i < children.length; i++) {
       const child = children[i]
+      if (child.classList?.contains('plan-token')) continue
       if (child.nodeType === Node.TEXT_NODE) {
         text += (child.textContent || '').replace(/\u200B/g, '')
       } else if (isSkillToken(child)) {
@@ -318,7 +355,9 @@ function syncFromDom() {
 function renderExternalDraft(value) {
   const root = input.value
   if (!root) return
+  tokenHint.value?.hide()
   root.innerHTML = ''
+  syncPlanToken()
   currentSkills.value = []
   lastSerialized = value || ''
   if (!value) {
@@ -374,7 +413,9 @@ function hasContentBeforeNode(targetNode, targetOffset) {
   const range = document.createRange()
   range.selectNodeContents(root)
   range.setEnd(targetNode, targetOffset)
-  return range.toString().replace(/\u200B/g, '').length > 0
+  const prefix = range.cloneContents()
+  prefix.querySelector('.plan-token')?.remove()
+  return prefix.textContent.replace(/\u200B/g, '').length > 0
 }
 
 function updateSlashQuery() {
@@ -486,6 +527,17 @@ function insertSkillToken(skillName) {
   syncFromDom()
 }
 
+function deleteToken(node, direction) {
+  if (node?.classList?.contains('plan-token')) {
+    if (direction === 'backward') emit('plan', 'default')
+    return true
+  }
+  if (!isSkillToken(node)) return false
+  node.remove()
+  syncFromDom()
+  return true
+}
+
 // 显式处理原子删除：Backspace/Delete 紧邻 skill token 时整体删除该 token
 function tryDeleteAdjacentToken(direction) {
   const root = input.value
@@ -508,11 +560,7 @@ function tryDeleteAdjacentToken(direction) {
           prev = prev.previousSibling
           emptyNode.remove()
         }
-        if (isSkillToken(prev)) {
-          prev.remove()
-          syncFromDom()
-          return true
-        }
+        return deleteToken(prev, direction)
       }
     } else if (container.nodeType === Node.ELEMENT_NODE && offset > 0) {
       let prev = container.childNodes[offset - 1]
@@ -521,11 +569,7 @@ function tryDeleteAdjacentToken(direction) {
         prev = prev.previousSibling
         emptyNode.remove()
       }
-      if (isSkillToken(prev)) {
-        prev.remove()
-        syncFromDom()
-        return true
-      }
+      return deleteToken(prev, direction)
     }
   } else if (direction === 'forward') {
     if (container.nodeType === Node.TEXT_NODE) {
@@ -537,11 +581,7 @@ function tryDeleteAdjacentToken(direction) {
           next = next.nextSibling
           emptyNode.remove()
         }
-        if (isSkillToken(next)) {
-          next.remove()
-          syncFromDom()
-          return true
-        }
+        return deleteToken(next, direction)
       }
     } else if (container.nodeType === Node.ELEMENT_NODE) {
       let next = container.childNodes[offset]
@@ -550,11 +590,7 @@ function tryDeleteAdjacentToken(direction) {
         next = next.nextSibling
         emptyNode.remove()
       }
-      if (isSkillToken(next)) {
-        next.remove()
-        syncFromDom()
-        return true
-      }
+      return deleteToken(next, direction)
     }
   }
 
@@ -571,6 +607,10 @@ function onBlur() {
 }
 
 function onInput() {
+  tokenHint.value?.hide()
+  // 全选替换、剪切等编辑操作只修改正文，保留会话模式。
+  if (planning.value) syncPlanToken()
+  if (panel.value?.name === '/plan') panel.value = null
   focused.value = true
   dismissed.value = false
   syncFromDom()
@@ -611,7 +651,7 @@ function outside(event) {
 
 onMounted(() => {
   document.addEventListener('pointerdown', outside)
-  if (draft.value) renderExternalDraft(draft.value)
+  renderExternalDraft(draft.value)
 })
 
 onUnmounted(() => {
@@ -623,6 +663,38 @@ onUnmounted(() => {
 async function open(item) {
   if (item.kind === 'skill') {
     insertSkillToken(item.skillName)
+    return
+  }
+
+  if (item.name === '/plan') {
+    if (submitting.value) return
+    const session = props.session
+    const original = draft.value
+    const opening = planArgument(original)?.toLowerCase() === 'open'
+    commandNotice.value = ''
+    if (!opening) {
+      emit('plan', 'plan')
+      draft.value = ''
+      dismiss()
+      return
+    }
+    submitting.value = true
+    try {
+      const opened = session?.id && await window.agent.openPlan({ sessionKey: session.sessionKey })
+      if (draft.value !== original || props.session !== session) return
+      if (opened) {
+        draft.value = ''
+        dismiss()
+      } else {
+        commandNotice.value = '当前会话尚未生成计划文件'
+        panel.value = item
+      }
+    } catch (error) {
+      commandNotice.value = error.message
+      panel.value = item
+    } finally {
+      submitting.value = false
+    }
     return
   }
 
@@ -679,6 +751,11 @@ async function open(item) {
 
 function runCommand() {
   if (currentSkills.value.length > 0) return false
+  const plan = planArgument(draft.value)
+  if (plan !== null && (!plan || plan.toLowerCase() === 'open')) {
+    void open(commands.find(item => item.name === '/plan'))
+    return true
+  }
   const name = compactInstructions(draft.value) !== null ? '/compact' : draft.value.trim().toLowerCase()
   const item = commands.find(item => item.name === name)
   if (item) void open(item)
@@ -716,6 +793,8 @@ function keydown(event) {
     } else {
       return
     }
+  } else if (event.key === 'Enter' && planArgument(draft.value) !== null) {
+    emit('submit')
   } else if (event.key === 'Enter' && currentSkills.value.length === 0 && compactInstructions(draft.value) !== null) {
     runCommand()
   } else {
@@ -740,29 +819,43 @@ defineExpose({
   pointer-events: none;
 }
 
-.command-editor :deep(.skill-token) {
+.command-editor :deep(.editor-token) {
   display: inline-flex;
-  align-items: baseline;
-  border-radius: 4px;
-  padding: 0 1px;
-  user-select: all;
-  white-space: nowrap;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  margin-inline-end: 6px;
+  color: #008675;
+  font-size: 0.96em;
+  font-weight: 500;
+  line-height: 1.6;
   vertical-align: baseline;
-  transition: background-color 0.12s ease;
+  white-space: nowrap;
+  cursor: text;
+  user-select: none;
+  transition: color var(--duration-fast) var(--ease);
+}
+
+.command-editor :deep(.editor-token:hover) {
+  color: #006c60;
+}
+
+.command-editor :deep(.editor-token-label) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.command-editor :deep(.editor-token .icon) {
+  color: #00a78f;
+}
+
+.command-editor :deep(.skill-token) {
+  color: #2671d8;
+  user-select: all;
 }
 
 .command-editor :deep(.skill-token:hover) {
-  background: rgba(11, 99, 206, 0.08);
-}
-
-.command-editor :deep(.skill-token-slash) {
-  color: #8ea9c9;
-  font-weight: 400;
-}
-
-.command-editor :deep(.skill-token-name) {
-  color: #0b63ce;
-  font-weight: 450;
+  color: #1658b6;
 }
 
 .command-popup {

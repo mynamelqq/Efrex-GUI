@@ -9,6 +9,13 @@
     正在读取附件<span class="loading-dots">···</span>
   </div>
   <CompactionStatus v-if="message.compaction && message.compaction !== 'running'" :status="message.compaction" />
+  <PlanReview
+    v-for="tool in reviews"
+    :key="tool.id"
+    :tool="tool"
+    :permission="permission"
+    @decide="$emit('review-plan', $event)"
+  />
   <MarkdownMessage v-if="message.content" :text="message.content" :streaming="message.status === 'running'" />
   <ChangedFilesSummary
     v-if="message.status !== 'running'"
@@ -34,13 +41,16 @@
 </template>
 
 <script setup>
+import { computed } from 'vue'
+import PlanReview from './PlanReview.vue'
 import AgentRun from './AgentRun.vue'
 import CompactionStatus from './CompactionStatus.vue'
 import MarkdownMessage from './MarkdownMessage.vue'
 import ChangedFilesSummary from './ChangedFilesSummary.vue'
 import MessageActions from './MessageActions.vue'
 
-defineProps({
+const props = defineProps({
+  permission: Object,
   message: { type: Object, required: true },
   workspace: String,
   tasks: { type: Array, default: () => [] },
@@ -48,5 +58,8 @@ defineProps({
   copied: Boolean,
   branching: Boolean
 })
-defineEmits(['preview-images', 'view-changes', 'copy', 'branch'])
+const reviews = computed(() => [...props.message.steps, props.message.currentStep]
+  .flatMap(step => step.tools.filter(tool => tool.planReview)))
+
+defineEmits(['review-plan', 'preview-images', 'view-changes', 'copy', 'branch'])
 </script>

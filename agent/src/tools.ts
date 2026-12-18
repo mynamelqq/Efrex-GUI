@@ -1,3 +1,6 @@
+import { EnterPlanModeTool } from './tools/EnterPlanModeTool/EnterPlanModeTool.js'
+import { ExitPlanModeV2Tool } from './tools/ExitPlanModeTool/ExitPlanModeV2Tool.js'
+import { isPlanTool } from './utils/permissions/planMode.js'
 // Type for any schema that outputs an object with string keys
 import { GlobTool } from './tools/GlobTool/GlobTool'
 import { Tool, ToolPermissionContext, Tools } from './Tool'
@@ -25,7 +28,7 @@ export function getAllBaseTools():Tools{
         PowerShellTool,
         GlobTool,GrepTool,
         FileEditTool, FileReadTool, FileWriteTool, FileDeleteTool,
-        SkillTool,
+        SkillTool, EnterPlanModeTool, ExitPlanModeV2Tool,
         // WebSearchTool,WebScrapeTool,
 
       AskUserQuestionTool,
@@ -89,7 +92,9 @@ export const getTools = (permissionContext: ToolPermissionContext): Tools => {
 //     // SYNTHETIC_OUTPUT_TOOL_NAME,
 //   ])
 
-  const tools = getAllBaseTools().filter(()=>{return true})
+  const tools = getAllBaseTools().filter(tool =>
+    permissionContext.mode === 'plan' ? isPlanTool(tool.name) : tool.name !== 'ExitPlanMode'
+  )
 
   // Filter out tools that are denied by the deny rules
   let allowedTools = filterToolsByDenyRules(tools, permissionContext)
@@ -120,7 +125,7 @@ export function assembleToolPool(
   const builtInTools = getTools(permissionContext)
 
   // Filter out MCP tools that are in the deny list
-  const allowedMcpTools = [...mcpTools]
+  const allowedMcpTools = permissionContext.mode === 'plan' ? [] : [...mcpTools]
 
   // Sort each partition for prompt-cache stability, keeping built-ins as a
   // contiguous prefix. The server's claude_code_system_cache_policy places a
@@ -155,5 +160,5 @@ export function getMergedTools(//合并工具和mcp工具
   mcpTools: Tools,
 ): Tools {
   const builtInTools = getTools(permissionContext)
-  return [...builtInTools, ...mcpTools]
+  return permissionContext.mode === 'plan' ? builtInTools : [...builtInTools, ...mcpTools]
 }

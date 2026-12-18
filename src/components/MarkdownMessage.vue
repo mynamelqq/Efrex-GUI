@@ -3,10 +3,10 @@
 </template>
 
 <script setup>
-import { defineAsyncComponent, h, inject, onBeforeUnmount, ref, render, watch } from 'vue'
+import { h, inject, onBeforeUnmount, ref, render, watch } from 'vue'
 import { createMarkdownStream, renderMarkdown } from '../markdown.js'
+import WorkspaceFileIcon from './WorkspaceFileIcon.vue'
 
-const WorkspaceFileIcon = defineAsyncComponent(() => import('./WorkspaceFileIcon.vue'))
 const props = defineProps({ text: { type: String, default: '' }, streaming: Boolean })
 const previewFile = inject('previewWorkspaceFile', null)
 const resolveFile = inject('resolveWorkspaceFile', null)

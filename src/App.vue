@@ -12,7 +12,6 @@
     />
     <div v-show="!settingsOpen" class="workspace-frame">
       <Sidebar
-        ref="sidebarRef"
         :pinned-sessions="pinnedSessions"
         :sessions="sessions"
         :history-sessions="historySessions"
@@ -39,22 +38,18 @@
             <div v-if="showChat || !currentPanel.open" class="chat-header" :class="{ 'hero-header': !showChat }">
               <div v-if="showChat" class="chat-header-title">
                 <Icon name="folder" />
-                <h2>{{ conversationTitle }}</h2>
+                <ChatSessionTitle
+                  ref="chatTitleRef"
+                  :key="selectedKey"
+                  :session="current"
+                  :title="conversationTitle"
+                  :pinned="pinnedSessions.includes(selectedKey)"
+                  @action="openSessionAction"
+                  @saved="refreshHistory"
+                  @error="error = $event"
+                />
               </div>
               <div class="chat-header-actions">
-                <button
-                  v-if="showChat"
-                  type="button"
-                  class="chat-header-btn"
-                  :data-tooltip="sidebarRef?.headerMenuOpen ? null : '更多选项'"
-                  aria-label="更多选项"
-                  aria-haspopup="menu"
-                  :aria-expanded="!!sidebarRef?.headerMenuOpen"
-                  :disabled="!currentWorkspace"
-                  @click="sidebarRef.toggleHeaderMenu($event)"
-                >
-                  <Icon name="more" />
-                </button>
                 <button
                   v-if="showChat"
                   type="button"
@@ -98,6 +93,8 @@
               :session-target="current"
               v-model:attachments="chatAttachments"
               v-model="homeDraft"
+              :mode-disabled="permissionDisabled"
+              @change-permission-mode="store.setPermissionMode"
               :model="model"
               :workspace="currentWorkspace"
               :projects="knownProjects"
@@ -132,6 +129,7 @@
                   @copy="copyMessage"
                   @branch="branchFromMessage"
                   @open-origin="openBranchOrigin"
+                  @review-plan="decision => decide(decision.allowed, decision.feedback, decision.id)"
                 />
               </div>
             </div>
@@ -183,7 +181,7 @@
                     </button>
                   </div>
                 </section>
-                  <ToolPermissionCard v-if="permission" :permission="permission" @decide="decide" />
+                  <ToolPermissionCard v-if="permission && permission.tool !== 'ExitPlanMode'" :key="permission.id" :permission="permission" @decide="decide" />
                   <QueuedMessages
                     :items="current.queuedMessages"
                     @send-now="store.sendQueuedNow(current, $event)"
@@ -302,18 +300,20 @@ import ToolPermissionCard from './components/ToolPermissionCard.vue'
 import ChatMessageStream from './components/ChatMessageStream.vue'
 import ChatComposer from './components/ChatComposer.vue'
 import ChatWorkspace from './components/ChatWorkspace.vue'
+import ChatSessionTitle from './components/ChatSessionTitle.vue'
 import QueuedMessages from './components/QueuedMessages.vue'
 import ImageLightbox from './components/ImageLightbox.vue'
 import Icon from './components/Icon.vue'
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
-import { createSessionState, isUnstartedSession } from './session-state.js'
+import { planArgument } from './plan-command.js'
+import { activeStatuses, createSessionState, isUnstartedSession } from './session-state.js'
 import { useChatWorkspaces } from './composables/useChatWorkspaces.js'
 import { useSessionStore } from './composables/useSessionStore.js'
 import { useSessionPins } from './composables/useSessionPins.js'
 import { uniqueWorkspaces, workspaceKey } from './utils/workspace.js'
 
 const sidebarOpen = ref(true)
-const sidebarRef = ref(null)
+const chatTitleRef = ref(null)
 const chatWorkspaceRef = ref(null)
 const infoModal = ref(null)
 const navHistory = ref([{ type: 'home' }])
@@ -594,7 +594,12 @@ const openSessionAction = async action => {
     return
   }
   try {
-    if (await ensureTrusted(action.session.workspace)) sessionAction.value = action
+    if (!await ensureTrusted(action.session.workspace)) return
+    if (action.id === 'rename' && action.session.sessionKey === selectedKey.value && chatTitleRef.value) {
+      chatTitleRef.value.startRename()
+      return
+    }
+    sessionAction.value = action
   } catch (cause) {
     error.value = cause.message
   }
@@ -719,8 +724,17 @@ onBeforeUnmount(() => {
 
 const send = async input => {
   let target = current.value
-  if (sessionLoading.value || !window.agent) return false
+  if (sessionLoading.value || store.changingPermissionMode.value || !window.agent) return false
   if (!input.text?.trim() && !input.attachments?.length && !input.images?.length) return false
+  const planTask = planArgument(input.text)
+  if (planTask !== null) {
+    if (!planTask || planTask.toLowerCase() === 'open') return false
+    if (activeStatuses.has(target.status)) {
+      target.error = '请等待当前任务完成后再启动计划'
+      return false
+    }
+    input = { ...input, text: planTask }
+  }
   if (!target.workspace) {
     const [workspace] = await window.fileDialog.pickFolder()
     if (!workspace) return false
@@ -731,7 +745,16 @@ const send = async input => {
     target.attachments = previous.attachments
     previous.draft = ''
     previous.attachments = []
+    if (previous.permissionMode === 'plan') {
+      await store.setPermissionMode('plan', target)
+      if (target.permissionMode !== 'plan') return false
+      previous.permissionMode = 'default'
+    }
     rememberWorkspace(target.workspace)
+  }
+  if (planTask && target.permissionMode !== 'plan') {
+    await store.setPermissionMode('plan', target)
+    if (target.permissionMode !== 'plan') return false
   }
   const result = await store.send(target, input)
   if (result && selectedKey.value === target.sessionKey) {
@@ -745,7 +768,13 @@ const switchWorkspace = async (workspace, { silent = false } = {}) => {
   if (!workspace) return
   try {
     if (!await ensureTrusted(workspace)) return false
-    await store.create(workspace)
+    const previous = current.value
+    const planning = !showChat.value && previous.permissionMode === 'plan'
+    const target = await store.create(workspace)
+    if (planning) {
+      await store.setPermissionMode('plan', target)
+      if (!previous.id && target.permissionMode === 'plan') previous.permissionMode = 'default'
+    }
     rememberWorkspace(currentWorkspace.value)
     pushNav({ type: 'session', ...current.value })
     void window.agent.readSettings({ workspace: currentWorkspace.value })
@@ -831,13 +860,13 @@ const resumeSession = async (session, recordNav = true) => {
   } catch (cause) { error.value = cause.message }
 }
 
-const decide = async allowed => {
+const decide = async (allowed, feedback, requestId) => {
   const target = current.value
   const request = target.permissionQueue[0]
-  if (!request || decidingPermissions.has(target.sessionKey)) return
+  if (!request || (requestId && request.id !== requestId) || decidingPermissions.has(target.sessionKey)) return
   decidingPermissions.add(target.sessionKey)
   try {
-    await window.agent.permission({ sessionKey: target.sessionKey, runId: target.runId, id: request.id, allowed })
+    await window.agent.permission({ sessionKey: target.sessionKey, runId: target.runId, id: request.id, allowed, feedback })
   } catch (cause) { target.error = cause.message }
   finally { decidingPermissions.delete(target.sessionKey) }
 }

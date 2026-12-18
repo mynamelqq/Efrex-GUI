@@ -15,22 +15,20 @@
       aria-keyshortcuts="Shift+Tab Control+Enter"
       placeholder="输入后续指令，Ctrl+Enter 运行"
       @paste="onPaste"
+      @plan="$emit('change-permission-mode', $event)"
       @submit="submit"
       @branch="emit('branch', $event)"
       @keydown.shift.tab.exact="cyclePermissionMode"
     />
     <div class="chat-compose-toolbar">
       <div class="chat-compose-tools">
-        <button
-          class="square-button"
-          type="button"
+        <ComposerActions
           :disabled="sessionLoading"
-          aria-label="添加文件"
-          title="添加文件"
-          @click="pickFiles"
-        >
-          <Icon name="plus" />
-        </button>
+          :mode-disabled="permissionDisabled"
+          :planning="permissionMode === 'plan'"
+          @pick="pickFiles"
+          @mode="$emit('change-permission-mode', $event); textareaRef?.focus()"
+        />
         <PermissionModePicker
           :model-value="permissionMode"
           :disabled="sessionLoading || permissionDisabled"
@@ -70,6 +68,7 @@ import { computed, ref } from 'vue'
 import Icon from './Icon.vue'
 import AttachmentStrip from './AttachmentStrip.vue'
 import PermissionModePicker from './PermissionModePicker.vue'
+import ComposerActions from './ComposerActions.vue'
 import CommandTextarea from './CommandTextarea.vue'
 import { usePasteAttachments } from '../composables/usePasteAttachments.js'
 

@@ -107,7 +107,17 @@ const readImage = (tool, result) => {
   return { name, mediaType, dataUrl: `data:${mediaType};base64,${data}` }
 }
 
-const assignToolResult = (tool, result, status, toolUseResult) => {
+const assignToolResult = (tool, result, status, toolUseResult, review) => {
+  if (tool.name === 'ExitPlanMode') {
+    if (review) tool.planReview = review
+    else if (!tool.planReview && status === 'done') {
+      // 旧版记录可能只在工具结果的 Markdown 中保留批准时的正文。
+      const plan = toolUseResult?.plan ?? (typeof result === 'string'
+        ? result.match(/^## Approved Plan(?: \(edited by user\))?:\r?\n([\s\S]+)/m)?.[1]
+        : undefined)
+      if (typeof plan === 'string') tool.planReview = { plan }
+    }
+  }
   tool.status = status
   if (toolUseResult !== undefined) tool.toolUseResult = toolUseResult
   tool.image = readImage(tool, result)
@@ -115,10 +125,10 @@ const assignToolResult = (tool, result, status, toolUseResult) => {
   tool.result = tool.image ? '' : result
 }
 
-export const setToolResult = (assistant, id, result, isError = false, toolUseResult) => {
+export const setToolResult = (assistant, id, result, isError = false, toolUseResult, review) => {
   const tool = findTool(assistant, id)
   if (!tool) return false
-  assignToolResult(tool, result, isError ? 'error' : 'done', toolUseResult)
+  assignToolResult(tool, result, isError ? 'error' : 'done', toolUseResult, review)
   if (typeof tool.result !== 'string') tool.result = JSON.stringify(tool.result ?? '')
   return true
 }
@@ -190,7 +200,8 @@ export const applyAgentEvent = (assistant, payload, now = Date.now()) => {
   }
   if (event.type === 'user' && Array.isArray(event.message?.content)) {
     for (const block of event.message.content.filter(block => block.type === 'tool_result')) {
-      setToolResult(assistant, block.tool_use_id, block.content, block.is_error, event.toolUseResult)
+      setToolResult(assistant, block.tool_use_id, block.content, block.is_error, event.toolUseResult,
+        event.desktopPlanReview?.toolUseId === block.tool_use_id ? event.desktopPlanReview : undefined)
     }
   }
 }
@@ -236,7 +247,7 @@ export const restoreConversation = (flat, now = Date.now()) => {
       if (item.createdAt != null) assistant.createdAt = item.createdAt
       const tool = addTool(assistant, { id: item.id, name: item.name, input: item.input })
       const status = item.status || (item.result == null ? 'cancelled' : 'done')
-      assignToolResult(tool, item.result ?? null, status, item.toolUseResult)
+      assignToolResult(tool, item.result ?? null, status, item.toolUseResult, item.planReview)
       continue
     }
     if (item.role === 'assistant') {

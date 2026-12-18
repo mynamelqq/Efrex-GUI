@@ -11,6 +11,8 @@
     <AssistantMessage
       v-if="message.role === 'assistant'"
       :message="message"
+      :permission="session.permissionQueue[0]"
+      @review-plan="$emit('review-plan', $event)"
       :workspace="session.workspace"
       :tasks="index === lastAssistantIndex ? session.tasks : undefined"
       :idle="session.status === 'idle'"
@@ -91,7 +93,7 @@ const props = defineProps({
   branchingMessage: Object,
   branchOriginTarget: Object
 })
-defineEmits(['preview-images', 'view-changes', 'copy', 'branch', 'open-origin'])
+defineEmits(['preview-images', 'view-changes', 'copy', 'branch', 'open-origin', 'review-plan'])
 
 const lastAssistantIndex = computed(() => props.session.messages.findLastIndex(message => message.role === 'assistant'))
 const { range, visible, vMeasure } = useMessageWindow(props)

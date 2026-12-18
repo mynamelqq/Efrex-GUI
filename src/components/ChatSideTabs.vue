@@ -101,9 +101,9 @@
 <script setup>
 import { defineAsyncComponent, nextTick, ref, toRef, watch } from 'vue'
 import Icon from './Icon.vue'
+import WorkspaceFileIcon from './WorkspaceFileIcon.vue'
 
 const SidebarFiles = defineAsyncComponent(() => import('./SidebarFiles.vue'))
-const WorkspaceFileIcon = defineAsyncComponent(() => import('./WorkspaceFileIcon.vue'))
 const OfficePreview = defineAsyncComponent(() => import('./office/OfficePreview.vue'))
 const SidebarTerminal = defineAsyncComponent(() => import('./SidebarTerminal.vue'))
 const SidebarChanges = defineAsyncComponent(() => import('./SidebarChanges.vue'))

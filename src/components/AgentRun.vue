@@ -117,11 +117,13 @@ const runLabel = computed(() => {
 })
 const hasVisibleStepContent = step => Boolean(step && (step.content || step.tools?.length))
 const visibleSteps = computed(() => {
+  // 计划已在对话中独立展示，过程里不再重复展示审批工具。
   const steps = (props.message.steps || []).filter(hasVisibleStepContent)
   const current = props.message.currentStep
-  return props.message.status === 'running' && hasVisibleStepContent(current)
-    ? [...steps, current]
-    : steps
+  if (props.message.status === 'running' && hasVisibleStepContent(current)) steps.push(current)
+  return steps.map(step => step.tools.some(tool => tool.planReview)
+    ? { ...step, tools: step.tools.filter(tool => !tool.planReview) }
+    : step).filter(hasVisibleStepContent)
 })
 const hasSteps = computed(() => visibleSteps.value.length > 0)
 const previewImage = image => {
@@ -132,6 +134,7 @@ const previewImage = image => {
 }
 // 展开后命令已在步骤中展示，标题保持简短，避免重复和跳动。
 const heading = computed(() => {
+  if (props.message.currentStep?.tools.some(tool => tool.planReview && tool.status === 'running')) return '等待确认计划'
   if (props.message.status === 'running' && props.message.thinkingExpanded && hasSteps.value) {
     return activeTaskForm.value || '执行中'
   }

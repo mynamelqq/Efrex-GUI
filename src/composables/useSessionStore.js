@@ -81,8 +81,11 @@ export function useSessionStore(api) {
     if (reduceSessionEvent(target, envelope) && selectedKey.value !== envelope.sessionKey && unreadEventTypes.has(envelope.event.type)) target.unread = true
   }
 
-  const setPermissionMode = async mode => {
-    const target = current.value
+  const setPermissionMode = async (mode, target = current.value) => {
+    if (!target.id && target.sessionKey === 'home' && ['default', 'plan'].includes(mode)) {
+      target.permissionMode = mode
+      return
+    }
     const key = target.sessionKey
     if (!target.id || loading.has(key) || permissionChanges.has(key) || mode === target.permissionMode) return
     permissionChanges.add(key)

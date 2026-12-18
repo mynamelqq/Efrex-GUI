@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { createDesktopBranch, readDesktopProjectContext, renameDesktopSession, deleteDesktopSession } from '../dist/agent-host.mjs'
+import { findDesktopPlan, createDesktopBranch, readDesktopProjectContext, renameDesktopSession, deleteDesktopSession } from '../dist/agent-host.mjs'
 
 test('project preview reads instructions and base prompt without session state', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'efrex-preview-'))
@@ -64,7 +64,9 @@ test('turn durations survive history and branching without leaking across turns'
       return uuid
     }
     const user = add('user', 'first')
-    const answer = add('assistant', 'answer')
+    const answer = add('assistant', 'answer', undefined, { slug: 'original' })
+    mkdirSync(path.join(root, 'plans'))
+    writeFileSync(path.join(root, 'plans', 'original.md'), 'original plan')
     records.push({ type: 'turn_duration', sessionId, userMessageUuid: user, lastAssistantUuid: answer,
       runId: randomUUID(), startedAt: 1000, endedAt: 73000, durationMs: 72000, status: 'done' })
     for (const status of ['cancelled', 'error']) {
@@ -87,6 +89,10 @@ test('turn durations survive history and branching without leaking across turns'
     assert.equal(turns[2].status, 'error')
     assert.equal(turns[3].durationEstimated, true)
     const branch = await createDesktopBranch(root, sessionId, answer)
+    assert.equal(await findDesktopPlan(root, branch.id), path.join(root, 'plans', branch.id + '.md'))
+    const fork = readFileSync(path.join(directory, branch.id + '.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+    assert.equal(fork.find(entry => entry.uuid === answer).slug, branch.id)
+    assert.equal(readFileSync(path.join(root, 'plans', branch.id + '.md'), 'utf8'), 'original plan')
     assert.deepEqual((await load(branch.id)).map(turn => turn.durationMs), [72000])
   } finally {
     if (previous === undefined) delete process.env.Efrex_CONFIG_DIR
